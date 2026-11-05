@@ -239,8 +239,9 @@ int main(int argc, char** argv) {
 
     ////////////////////////////
     ////Set volume fluxes
-    transportProblem1D->spatialParams().setVolumeFluxes(bloodVolumeFluxes);
-    //transportProblem1D->spatialParams().setVolumeFluxes(MicrobloomFluxes_scvf);
+    ////////////////////////////
+    const auto& transportFluxes = MicrobloomFluxes_scvf;   // or bloodVolumeFluxes (if you want to use Dumux flux)
+    transportProblem1D->spatialParams().setVolumeFluxes(transportFluxes);
 
 
     // [[/codeblock]]
@@ -301,7 +302,9 @@ int main(int argc, char** argv) {
     vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->RBCPlasmaFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "RBCPlasmaFlux");  // NEW FUNCTION!
     vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->K_Luc(v.hematocrit(),v.capillary_diameter());}, "K_Luc");  // NEW FUNCTION!
     // Only valid if the method used is Vadapalli for the RBC-Plasma flux since the K_cell depends on saturation
-    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->K_Vad(v.saturation(),v.hematocrit(),v.capillary_diameter());}, "K_Vad");  // NEW FUNCTION!
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->conversionHdHt(v.hematocrit(),v.capillary_diameter());}, "ht");
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->K_Vad(v.saturation(),v.hematocrit(),v.capillary_diameter());}, "K_Vad"); // NEW FUNCTION!
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return v.OxygenPartialPressureInRBC() - v.OxygenPartialPressureInPlasma();}, "EAT");
 
     //vtkWriter3D.addField(transportProblem3D->spatialParams().distance(), "distance from center(m)");
     vtkWriter3D.addField(transportProblem3D->spatialParams().x(), "x_center");
@@ -366,7 +369,30 @@ int main(int argc, char** argv) {
     using LinearSolver = BlockDiagAMGBiCGSTABSolver;
     auto linearSolver = std::make_shared<LinearSolver>();
 
+    assembler->assembleResidual(sol);
+    const auto& res = assembler->residual();
 
+// Check vessel domain
+    const auto& resVessel = std::get<1>(res);
+    for (std::size_t i = 0; i < resVessel.size(); i++)
+    {
+        for (int j = 0; j < 3; j++)
+        {
+            if (std::isnan(resVessel[i][j]) || std::isinf(resVessel[i][j]))
+                std::cout << "NaN/Inf in vessel residual: dof=" << i
+                          << " eq=" << j
+                          << " val=" << resVessel[i][j] << "\n";
+        }
+    }
+
+// Check tissue domain
+    const auto& resTissue = std::get<0>(res);
+    for (std::size_t i = 0; i < resTissue.size(); i++)
+    {
+        if (std::isnan(resTissue[i][0]) || std::isinf(resTissue[i][0]))
+            std::cout << "NaN/Inf in tissue residual: dof=" << i
+                      << " val=" << resTissue[i][0] << "\n";
+    }
 
 
     //the non-linear solver before adding the chopped version
@@ -387,7 +413,7 @@ int main(int argc, char** argv) {
     transportProblem3D->computeConsumptionIntegral(sol[domain3D], *gridVariables3D);
     transportProblem3D->computeSolutionIntegral(sol[domain3D], *gridVariables3D);
     transportProblem1D->computeSolutionIntegral(sol[domain1D], *gridVariables1D);
-    transportProblem1D->computeBoundaryOxygenFlux(sol[domain1D], *gridVariables1D, bloodVolumeFluxes);
+    transportProblem1D->computeBoundaryOxygenFlux(sol[domain1D], *gridVariables1D, transportFluxes);
     transportProblem1D->computeBoundaryFlags(sol[domain1D], *gridVariables1D);
 
 

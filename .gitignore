@@ -7,3 +7,6 @@ cmake-build-*/
 *.a
 *.so
 *.out
+
+cmake-build-*/
+.idea/

@@ -182,14 +182,12 @@ namespace Dumux {
         {
             FluxVariables fluxVars;
             fluxVars.init(problem, element, fvGeometry, elemVolVars, scvf, elemFluxVarsCache);
-            //const auto& insideScv = fvGeometry.scv(scvf.insideScvIdx());
-            //const auto& insideVolVars = elemVolVars[insideScv];
 
             NumEqVector flux(0.0);
 
-            // the physical quantities for which we perform upwinding
+            // advected quantities: dissolved O2 per unit blood volume (plasma, RBC), S per RBC
             auto upwindTerm_plasma = [](const auto& volVars)
-            { return volVars.OxygenSolubilityPlasma()*volVars.OxygenPartialPressureInPlasma()*(1-volVars.hematocrit()); };
+            { return volVars.OxygenSolubilityPlasma()*volVars.OxygenPartialPressureInPlasma()*(1.0 - volVars.hematocrit()); };
 
             auto upwindTerm_rbc = [](const auto& volVars)
             { return volVars.OxygenSolubilityRBC()*volVars.OxygenPartialPressureInRBC()*volVars.hematocrit(); };
@@ -197,13 +195,88 @@ namespace Dumux {
             auto upwindTerm_saturation = [](const auto& volVars)
             { return volVars.saturation(); };
 
-            // advective fluxes
-            flux[0] += fluxVars.advectiveFlux(phaseIdx, upwindTerm_plasma);
-            flux[1] += fluxVars.advectiveFlux(phaseIdx, upwindTerm_rbc);
-            flux[2] += fluxVars.advectiveFlux(phaseIdx, upwindTerm_saturation);
+            // non-branching faces and boundaries: no phase separation, H_d is the same on
+            // both sides, so the standard DuMux upwind is consistent for all three equations
+            if (scvf.numOutsideScvs() == 1)
+            {
+                flux[0] += fluxVars.advectiveFlux(phaseIdx, upwindTerm_plasma);
+                flux[1] += fluxVars.advectiveFlux(phaseIdx, upwindTerm_rbc);
+                flux[2] += fluxVars.advectiveFlux(phaseIdx, upwindTerm_saturation);
+                return flux;
+            }
+
+            // ---- branching point ----
+            using AdvectionType = typename FluxVariables::AdvectionType;
+            using std::signbit;
+
+            const auto& insideVolVars = elemVolVars[scvf.insideScvIdx()];
+            const auto Q_inside = AdvectionType::flux(problem, element, fvGeometry, elemVolVars,
+                                                      scvf, phaseIdx, elemFluxVarsCache);
+
+            // Q_inside >= 0: the inside edge flows into the node (it is upstream):
+            // plain upwind with its own values
+            if (!signbit(Q_inside))
+            {
+                flux[0] += Q_inside*upwindTerm_plasma(insideVolVars);
+                flux[1] += Q_inside*upwindTerm_rbc(insideVolVars);
+                flux[2] += Q_inside*upwindTerm_saturation(insideVolVars);
+                return flux;
+            }
+
+            // Q_inside < 0: the inside edge is fed by the node.
+            // S and partial pressures are mixed over the inflowing edges, each weighted
+            // with the flux of the phase that carries it
+            Scalar numS   = 0.0;
+            Scalar denS  = 0.0;
+            Scalar numQS  = 0.0;
+            Scalar denQ  = 0.0;
+            Scalar numRbc = 0.0;
+            Scalar numPl  = 0.0;
+            Scalar denPl = 0.0;
+
+            for (unsigned int i = 0; i < scvf.numOutsideScvs(); ++i)
+            {
+                const auto outsideScvIdx = scvf.outsideScvIdx(i);
+                const auto outsideElement = fvGeometry.gridGeometry().element(outsideScvIdx);
+                const auto& flippedScvf = fvGeometry.flipScvf(scvf.index(), i);
+                const auto Q_k = AdvectionType::flux(problem, outsideElement, fvGeometry, elemVolVars,
+                                                     flippedScvf, phaseIdx, elemFluxVarsCache);
+
+                // only edges flowing into the node (Q_k >= 0 from the outside perspective)
+                if (signbit(Q_k))
+                    continue;
+
+                const auto& v = elemVolVars[outsideScvIdx];
+                const Scalar wRbc = Q_k*v.hematocrit();
+                const Scalar wPl  = Q_k*(1.0 - v.hematocrit());
+
+                numS   += wRbc*v.saturation();
+                denS  += wRbc; //same for denRbc
+                numRbc += wRbc*v.OxygenPartialPressureInRBC();
+                numPl  += wPl*v.OxygenPartialPressureInPlasma();
+                denPl += wPl;
+                numQS  += Q_k*v.saturation();
+                denQ  += Q_k;
+            }
+
+            // mixed values at the node (S and partial pressures are continuous across the node)
+            Scalar S_n = 0.0;
+            if (denS > 0.0)
+                S_n = numS/denS;      // standard case
+            else if (denQ > 0.0)
+                S_n = numQS/denQ;     // all inflowing edges have H_d = 0
+
+            // if no RBCs enter the node, H_d of the inside edge is 0 and flux[1] vanishes anyway
+            const Scalar P_rbc_n = (denS  > 0.0) ? numRbc/denS : 0.0;
+            const Scalar P_pl_n  = (denPl > 0.0) ? numPl/denPl  : 0.0;
+
+            // fluxes into the inside edge, with the hematocrit of that edge
+            const Scalar Hd_in = insideVolVars.hematocrit();
+            flux[0] += Q_inside*(1.0 - Hd_in)*insideVolVars.OxygenSolubilityPlasma()*P_pl_n;
+            flux[1] += Q_inside*Hd_in*insideVolVars.OxygenSolubilityRBC()*P_rbc_n;
+            flux[2] += Q_inside*S_n;
 
             return flux;
-
         }
     };
 

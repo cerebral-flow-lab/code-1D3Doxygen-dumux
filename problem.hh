@@ -501,6 +501,11 @@ public:
     {
         //read parameters from input file
         name_ = getParam<std::string>("Problem.Name") + "_1d_transport";
+        hdThreshold = getParam<Scalar>("Oxygen.hdThreshold", 1e-3);
+        tsoukiasKType_ = getParam<int>("Oxygen.TsoukiasKType", 1); // 1=constant, 2=Lucker, 3=Vadapalli
+        K_floor = getParam<Scalar>("Oxygen.K_floor", 0.065);
+        eps = getParam<Scalar>("Oxygen.eps", 0.01);
+
         wallThickness_ = getParam<Scalar>("VesselWall.Thickness", 1e-6); // m
         wallDiffCoeff_ = getParam<Scalar>("VesselWall.DiffusionCoefficientCapillaryWall", 8.73e-10)/wallThickness_; // cm/s
         solubilityWall_ = getParam<Scalar>("VesselWall.OxygenSolubility", 3.89e-5); // ml O2/(mmHg cm^3)
@@ -703,24 +708,69 @@ public:
         const auto P50 = volVars.P50InRBC();
         const auto H = volVars.hematocrit();
         const auto diam = volVars.capillary_diameter();
-        const auto radius = diam/2;
-        const auto Surface_To_Volume_factor = 1/radius;
+        const auto Surface_To_Volume_factor = 2.0 / (diam / 2.0);
         const auto ClarkRate = ClarkReactionRate(PO2_RBC, S, P50, dissRate_, hillCoeff);
 
         //To compute the Tsoukias term you can choose between 3 functions:
-        //- constant value (K_cell)
-        //- Vadapalli function (K_Vad(S,H,diam))
-        //- Lucker function (K_Luc(H,diam))
+        //- constant value (K_cell) --> Oxygen.TsoukiasKType: 1
+        //- Vadapalli function (K_Vad(S,H,diam)) --> Oxygen.TsoukiasKType: 2
+        //- Lucker function (K_Luc(H,diam)) --> Oxygen.TsoukiasKType: 3
         //Accordingly to the functions described below
-        const auto TsoukiasRate = TsoukiasReactionRate(K_Vad(S,H,diam), PO2_RBC, PO2_Plasma, Surface_To_Volume_factor);
 
-        source[0] = 0.0 + TsoukiasRate; //plasma equation
-        source[1] = OxygenBindingCapacity_*H*ClarkRate - TsoukiasRate; //RBC equation
-        source[2] = 0.0 - H*ClarkRate ; //saturation equation
+        Scalar K_tsoukias = 0.0;
+        switch (tsoukiasKType_)
+        {
+            case 1: K_tsoukias = K_cell; break;
+            case 2: K_tsoukias = K_Luc(H, diam); break;
+            case 3: K_tsoukias = K_Vad(S, H, diam); break;
+            default: DUNE_THROW(Dune::InvalidStateException, "Invalid Oxygen.TsoukiasKType = " << tsoukiasKType_ << ". Valid values: 1 (constant), 2 (Lucker), 3 (Vadapalli).");
+        }
 
-        //source[0]=0;
-        //source[1]=0;
-        //source[2]=0;
+        //############################################
+        //Nuovo tentativo
+        //############################################
+        // When H < hdThreshold, force P_RBC -> P_pl with large K
+        // and switch off Clark (no RBCs, no oxygen binding)
+        //if (H < hdThreshold)
+        //    K_tsoukias = (diam / 2.0) / 2.0; // large value, e.g. 1.0
+
+        //const Scalar ClarkRate_eff = (H < hdThreshold) ? 0.0 : ClarkRate;
+
+        const auto TsoukiasRate = TsoukiasReactionRate(K_tsoukias, PO2_RBC, PO2_Plasma, Surface_To_Volume_factor);
+
+        // Sources — same form always
+        source[0] =  TsoukiasRate;
+        source[1] =  OxygenBindingCapacity_ * H * ClarkRate - TsoukiasRate;
+        source[2] = - ClarkRate;
+
+        //############################################
+        //Formulazione originale
+        //############################################
+        //const auto TsoukiasRate = TsoukiasReactionRate(K_tsoukias, PO2_RBC, PO2_Plasma, Surface_To_Volume_factor);
+
+        //source[0] = 0.0 + TsoukiasRate; //plasma equation
+        //source[1] = OxygenBindingCapacity_*H*ClarkRate - TsoukiasRate; //RBC equation
+        //source[2] = 0.0 - ClarkRate;
+
+        //############################################
+        //Il metodo qui sotto funziona ma non è bilanciato siccome il termine degenerato
+        // non ha unità consistenti con il resto
+        //############################################
+        //const auto TsoukiasRate = TsoukiasReactionRate(K_tsoukias, PO2_RBC, PO2_Plasma, Surface_To_Volume_factor);
+        //const Scalar alpha = std::min(H / hdThreshold, 1.0); // 0 when Hd=0, 1 when Hd>=threshold
+
+        // standard source
+        //const Scalar s0_full = TsoukiasRate;
+        //const Scalar s1_full = OxygenBindingCapacity_*H*ClarkRate - TsoukiasRate;
+        //const Scalar s2_full = -ClarkRate;
+
+        // source variation
+        //const Scalar s1_deg = (PO2_Plasma - PO2_RBC);
+
+        // blending
+        //source[0] = alpha * s0_full;
+        //source[1] = alpha * s1_full + (1.0 - alpha) * s1_deg;
+        //source[2] = alpha * s2_full;
 
         return source;
     }
@@ -731,8 +781,8 @@ public:
 
     Scalar ClarkReactionRate(Scalar PO2, Scalar S, Scalar P50, Scalar dissRate, Scalar hillCoeff) const
     {
-        //std::cout << "\n  Clark " << " S " << S << " po2 " << PO2 << " P50 " << P50 << " term " << S-(1-S)*std::pow(PO2/P50,hillCoeff) <<"\n";
-        return dissRate*(S-(1-S)*std::pow(PO2/P50,hillCoeff));
+        const auto safeS = std::min(S, 1.0);
+        return dissRate*(safeS - (1-safeS)*std::pow(PO2/P50, hillCoeff));
     }
 
     //!Gould model
@@ -778,10 +828,11 @@ public:
 
             // it is necessary to add a point to the function extrapolated to garantee
             // that the oxygen exhange is null when Ht = 0
-            if (Ht == 0){
-                k = 1e-4;
-            }
-            else if (Ht < lH){
+            //if (Ht == 0){
+            //    k = 1e-4;
+            //}
+            //else
+            if (Ht < lH){
 
                 k =  - 394.354 * std::pow(Ht, 5)
                      + 380.475 * std::pow(Ht, 4)
@@ -807,7 +858,7 @@ public:
     // extrapolated from data available form Vadapalli et al. 2009
     Scalar K_Vad(Scalar S, Scalar H, Scalar diam) const
         {
-            const Scalar threshold = 1e-4; // set a low threshold of k in order to avoid convergency problems
+            const Scalar k_min = 1e-4; // set a low threshold of k in order to avoid convergency problems
             Scalar Ht;  // tube hematocrit
             Scalar k;   // final k
             Scalar exponent;
@@ -816,12 +867,32 @@ public:
             exponent = -13.63 + 0.877*S + 0.971* std::pow(S,2) - 3.048*std::pow(S,3);
             k = std::exp(exponent)* (1 + 6.632e06*Ht - 8925498.038*S*Ht + 3345256.030*std::pow(S,2)*Ht + 4628384.157*std::pow(S,3)*Ht);
 
-            if (k > threshold){
-                return k * 1e-08;
-            }
-            else{
-                return threshold*1e-8;
-            }
+            // smooth max con floor = K_Luc minimum (0.065)
+            k = 0.5 * (k + K_floor + std::sqrt((k - K_floor)*(k - K_floor) + eps*eps));
+
+            return k * 1e-8;
+
+            //if (k > k_min){
+            //return k * 1e-08;
+            //}
+            //else{
+            //    return k_min*1e-08;
+            //}
+
+            //if (Ht < hdThreshold){
+            //    return 1e-4 * 1e-08;
+            //}
+            //else if (k > k_min){
+            //    return k * 1e-08;
+            //}
+            //else{
+            //    return k_min * 1e-08;
+            //}
+
+
+            // invece di if/else, usa una smooth max:
+            //k = 0.5 * (k + threshold + std::sqrt((k - threshold)*(k - threshold) + 1e-6));
+            //return k * 1e-8;
         }
 
     Scalar bloodPressureScvf(std::size_t scvfIndex) const
@@ -985,6 +1056,8 @@ public:
                 }
             }
 
+            std::cout << "-- Vessel: Oxygen Amount (P_pl + P_rbc): " << std::scientific << source1 + source2 << " \n";
+            std::cout << "-- Vessel: Oxygen Amount (S): " << std::scientific << source3 << " \n";
             std::cout << "-- Vessel: Total Oxygen Amount: " << std::scientific << source1 + source2 + source3 << " \n";
         }
 
@@ -993,13 +1066,20 @@ public:
         {
             double totalBoundaryFlux_in = 0.0;
             double totalBoundaryFlux_out = 0.0;
+            double totalBloodFlow_in = 0.0;
+            double totalBloodFlow_out = 0.0;
+            double totalBloodFlow_hd_in = 0.0;
+            double totalBloodFlow_hd_out = 0.0;
             double totalBoundaryFlux_in_pl_rbc = 0.0;
             double totalBoundaryFlux_out_pl_rbc = 0.0;
             double totalBoundaryFlux_in_s = 0.0;
             double totalBoundaryFlux_out_s = 0.0;
             double Flow_Difference = 0.0;
+            double BloodFlow_Difference = 0.0;
+            double BloodFlow_Difference_hd = 0.0;
             double Oxygen_Consumed = 0.0;
             double Relative_Error = 0.0;
+            double Relative_Error_bis = 0.0;
             PrimaryVariables source(0.0);
 
             for (const auto& element : elements(this->gridGeometry().gridView()))
@@ -1044,14 +1124,17 @@ public:
                     double plasma = 0;
                     double rbc = 0;
                     double S = 0;
+
                     if (flow>0)
                     {
                         plasma =  volVars.OxygenPartialPressureInPlasma()*volVars.OxygenSolubilityPlasma()*(1 - volVars.hematocrit());
                         rbc = volVars.OxygenPartialPressureInRBC()*volVars.OxygenSolubilityRBC()*volVars.hematocrit();
-                        S = OxygenBindingCapacity_*volVars.saturation();
+                        S = OxygenBindingCapacity_*volVars.saturation()*volVars.hematocrit();
                         totalBoundaryFlux_out += flow * (plasma + rbc + S);
                         totalBoundaryFlux_out_pl_rbc += flow * (plasma + rbc);
                         totalBoundaryFlux_out_s += flow * S;
+                        totalBloodFlow_hd_out += flow * volVars.hematocrit();
+                        totalBloodFlow_out += flow;
                     }
                     else
                     {
@@ -1060,29 +1143,34 @@ public:
                         {
                             rbc = inflowRBCPO2DA_*volVars.OxygenSolubilityRBC()*volVars.hematocrit();
                             inflowSatDA_ = Hill_Equation(HillExponent_, P50InRBC_, inflowRBCPO2DA_);
-                            S = inflowSatDA_*OxygenBindingCapacity_;
+                            S = inflowSatDA_*OxygenBindingCapacity_*volVars.hematocrit();
                         }
                         else if (volVars.nkind()==3) // Ascending vein (AV)
                         {
                             rbc = inflowRBCPO2AV_*volVars.OxygenSolubilityRBC()*volVars.hematocrit();
                             inflowSatAV_ = Hill_Equation(HillExponent_, P50InRBC_, inflowRBCPO2AV_);
-                            S = inflowSatAV_*OxygenBindingCapacity_;
+                            S = inflowSatAV_*OxygenBindingCapacity_*volVars.hematocrit();
                         }
                         else if (volVars.nkind()==4)// Capillaries
                         {
                             const auto InflowS = Hill_Equation(HillExponent_, P50InRBC_, volVars.InflowP_rbcCapillaries());
                             rbc = volVars.InflowP_rbcCapillaries()*volVars.OxygenSolubilityRBC()*volVars.hematocrit();
-                            S = InflowS*OxygenBindingCapacity_;
+                            S = InflowS*OxygenBindingCapacity_*volVars.hematocrit();
                         }
                         totalBoundaryFlux_in += -flow * (plasma + rbc + S);
                         totalBoundaryFlux_in_pl_rbc += -flow * (plasma + rbc);
                         totalBoundaryFlux_in_s += -flow * S;
+                        totalBloodFlow_hd_in += -flow * volVars.hematocrit();
+                        totalBloodFlow_in += -flow;
                     }
                 }
             }
             Flow_Difference = totalBoundaryFlux_in-totalBoundaryFlux_out;
+            BloodFlow_Difference_hd = abs(totalBloodFlow_hd_in-totalBloodFlow_hd_out);
+            BloodFlow_Difference = abs(totalBloodFlow_in-totalBloodFlow_out);
             Oxygen_Consumed = - source[0];
-            Relative_Error = abs(Flow_Difference-Oxygen_Consumed)/Oxygen_Consumed;
+            Relative_Error = abs(Flow_Difference)/Oxygen_Consumed;
+            Relative_Error_bis = abs(Flow_Difference-Oxygen_Consumed)/Oxygen_Consumed;
             std::cout << "-- Total boundary oxygen flux out: " << std::scientific << totalBoundaryFlux_out << "\n";
             std::cout << "-- Total boundary oxygen flux in: " << std::scientific << totalBoundaryFlux_in << "\n";
             std::cout << "-- Total boundary oxygen flux out_pl_prbc: " << std::scientific << totalBoundaryFlux_out_pl_rbc << "\n";
@@ -1090,7 +1178,11 @@ public:
             std::cout << "-- Total boundary oxygen flux out_S: " << std::scientific << totalBoundaryFlux_out_s << "\n";
             std::cout << "-- Total boundary oxygen flux in_S: " << std::scientific << totalBoundaryFlux_in_s << "\n";
             std::cout << "-- Flow Difference: " << std::scientific << Flow_Difference << "\n";
-            std::cout << "-- Relative Error: " << std::scientific << Relative_Error << "\n";
+            std::cout << "-- Blood Flow (hd) Relative Error: " << std::scientific << BloodFlow_Difference_hd/totalBloodFlow_hd_out << "\n";
+            std::cout << "-- Blood Flow Relative Error: " << std::scientific << BloodFlow_Difference/totalBloodFlow_out << "\n";
+            std::cout << "-- Relative Error (Flow Difference/consumed oxygen): " << std::scientific << Relative_Error << "\n";
+            std::cout << "-- Relative Error ((Flow Difference-consumed oxygen)/consumed oxygen): " << std::scientific << Relative_Error_bis << "\n";
+            std::cout << "-- Relative Error ((Flow Difference-consumed oxygen)/totalBoundaryFlux_in): " << std::scientific << abs(Flow_Difference-Oxygen_Consumed)/totalBoundaryFlux_in << "\n";
 
         }
 
@@ -1132,8 +1224,9 @@ private:
     std::string name_;
 
     // parameters
+    int tsoukiasKType_;
     std::vector<Scalar> bloodPressureScvf_, boundaryFlags_;
-    Scalar initialNetworkConcentration_, wallDiffCoeff_, solubilityWall_, wallThickness_, dissRate_, OxygenBindingCapacity_, OxygenMolarVolume_, Beta_, K_f, K_cell;
+    Scalar K_floor, eps, initialNetworkConcentration_, hdThreshold, wallDiffCoeff_, solubilityWall_, wallThickness_, dissRate_, OxygenBindingCapacity_, OxygenMolarVolume_, Beta_, K_f, K_cell;
     Scalar farFieldConcentration_, InitialPlasmaPO2_, InitialRBCPO2_, InitialSaturationHb_, inflowPlasmaPO2_, inflowRBCPO2_, inflowSatDA_, inflowSatAV_, inflowRBCPO2DA_, inflowRBCPO2AV_;
     Scalar boundaryMembraneCoefficient_, inflowSaturationHb_, Surface_To_Volume_factor, OxygenSolubilityPlasma_, OxygenSolubilityRBC_;
     Scalar P50InRBC_, HillExponent_;

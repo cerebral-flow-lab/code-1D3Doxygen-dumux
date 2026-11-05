@@ -4,10 +4,10 @@
 
 [Problem]
 EnableGravity = false
-Name = Network_14
+Name = NEW_OCCLUSIONS_2NOV/Network_8_low_flow_occ_2
 
 [Tissue.Problem]
-OxygenConsumption = 0.75e-3  # cm^3 O2 / cm^3 / s    Lücker  BEFORE IT WAS 1e-3
+OxygenConsumption = 0.55e-3  # cm^3 O2 / cm^3 / s    Lücker  BEFORE IT WAS 1e-3
 # this is the maximal oxygen consumption rate
 
 [Network.Problem]
@@ -23,17 +23,21 @@ Tortuosity = 0.35 # [-] (Sykova 2008 Diffusion in Brain Extracellular Space)
 
 [Network.SpatialParams]
 P50InRBC = 47.9 # 26.4 mmHg(Clark), 47.9 mmHg (Lücker)
-HillExponent = 2.65 # Clark (2.64 Lücker)
-
+HillExponent = 2.65 # 2.65 Clark (2.64 Lücker)
 
 [Oxygen]
+hdThreshold = 0.013395
+TsoukiasKType = 3 # 1=constant, 2=Lücker, 3=Vadapalli
+TsoukiasMTC = 2.67e-8 # m^3 O_2 s^-1 Torr^-1 m^-2 value 2.67e-8 from Giorgia's thesis for MVN (from Lucker for mean Hd = 0.37)
+K_floor = 0.065
+eps = 0.001
+
 OxygenDiffusionCoefficientTissue = 2.41e-9  #m^2/s Lücker
 OxygenDiffusionCoefficientPlasma = 2.18e-9 #m^2/s Lücker
 DissociationRate = 44.0 #s^-1  Lücker
 OxygenMolarVolume = 2.54e-2 # m^3 O2/mol Lücker 2.54e-2
 MolarDensityHeme = 2.03e+1 # mol/m^3 Lücker 2.03e+1
 ClarkBindingCapacity = 4.93e+2 #Clark
-TsoukiasMTC = 2.67e-8 #m^3 O_2 s^-1 Torr^-1 m^-2 from Giorgia's thesis for MVN (from Lucker for mean Hd = 0.37)
 OxygenSolubilityPlasma = 2.82e-5 # m^3 O2 /(mmHg m^3) Lücker
 OxygenSolubilityRBC = 3.38e-5 # m^3 O2 /(mmHg m^3) Lücker
 OxygenSolubilityTissue = 3.89e-5   # m^3 O2 /(mmHg m^3)  Lücker
@@ -50,9 +54,9 @@ ReflectionCoefficient = 0.0  #from oxygen model
 InitialTissuePO2 = 0 # mmHg from oxygen model
 
 [Network.Initial]
-InitialPlasmaPO2 = 0 # mmHg Lücker
-InitialRBCPO2 = 0 # mmHg Lücker
-InitialHemoglobinSaturation = 0 # from oxygen model
+InitialPlasmaPO2 = 30 # mmHg Lücker
+InitialRBCPO2 = 60 # mmHg Lücker
+InitialHemoglobinSaturation = 0.3 # from oxygen model
 
 [Network.Boundaries]
 InflowPlasmaPO2 = 25.0 # mmHg Lücker
@@ -92,7 +96,7 @@ UpperRight = 400e-6 400.0e-6 400.0e-6 # in m
 Cells = 160 160 160
 
 [Network.Grid]
-File = Network_14.dgf
+File = NEW_OCCLUSIONS_2NOV/Network_8_low_flow_occ_2.dgf
 
 ########################################################################
 #Time settings
@@ -119,11 +123,14 @@ EnableChop = false
 [Newton]
 # this group refers to the Newton Solver used for the entire problem
 MaxRelativeShift = 1e-7
-MaxSteps = 40
+MaxSteps = 60
 EnableResidualCriterion = false
 ResidualReduction = 5e-7
 EnableShiftCriterion = true
 EnableChop = true # chop for better convergence
+Verbose = true
+WriteConvergence = true
+
 
 [LinearSolver]
 MaxIterations = 20000

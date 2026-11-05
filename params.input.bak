@@ -1,0 +1,147 @@
+########################################################################
+# Scenario and parameters
+########################################################################
+
+[Problem]
+EnableGravity = false
+Name = Network_7_23OTT_Vad
+
+[Tissue.Problem]
+OxygenConsumption = 1e-3  # cm^3 O2 / cm^3 / s    Lücker  BEFORE IT WAS 1e-3
+# this is the maximal oxygen consumption rate
+
+[Network.Problem]
+SideConcentration = 0.0
+# 1.0 means the SideConcentration is reached in 1 µm distance from the boundary
+# very high means high transmissibility, low means low transmissibility / high resistance
+SideMembraneCoefficient = 1e-10 # no-flow
+BoundaryMembraneCoefficient = 1e5 #1 over 10 microns
+
+[Tissue.SpatialParams]
+Porosity = 0.24 # [-]
+Tortuosity = 0.35 # [-] (Sykova 2008 Diffusion in Brain Extracellular Space)
+
+[Network.SpatialParams]
+P50InRBC = 47.9 # 26.4 mmHg(Clark), 47.9 mmHg (Lücker)
+HillExponent = 2.65 # 2.65 Clark (2.64 Lücker)
+
+[Oxygen]
+hdThreshold = 0.013395
+TsoukiasKType = 3 # 1=constant, 2=Lücker, 3=Vadapalli
+TsoukiasMTC = 2.67e-8 # m^3 O_2 s^-1 Torr^-1 m^-2 value 2.67e-8 from Giorgia's thesis for MVN (from Lucker for mean Hd = 0.37)
+K_floor = 0.065
+eps = 0.001
+
+OxygenDiffusionCoefficientTissue = 2.41e-9  #m^2/s Lücker
+OxygenDiffusionCoefficientPlasma = 2.18e-9 #m^2/s Lücker
+DissociationRate = 44.0 #s^-1  Lücker
+OxygenMolarVolume = 2.54e-2 # m^3 O2/mol Lücker 2.54e-2
+MolarDensityHeme = 2.03e+1 # mol/m^3 Lücker 2.03e+1
+ClarkBindingCapacity = 4.93e+2 #Clark
+OxygenSolubilityPlasma = 2.82e-5 # m^3 O2 /(mmHg m^3) Lücker
+OxygenSolubilityRBC = 3.38e-5 # m^3 O2 /(mmHg m^3) Lücker
+OxygenSolubilityTissue = 3.89e-5   # m^3 O2 /(mmHg m^3)  Lücker
+# GouldBindingCapacity = 5.2e-1 # mL Oxygen/(mL RBC) Gould
+# GouldForwardRate = 50.0e-4 #s^-1 Gould   BEFORE IT WAS 50.0
+
+[VesselWall]
+Thickness = 1e-6  #m from oxygen model (0.6e-6 from Lücker)
+DiffusionCoefficientCapillaryWall = 8.73e-10 # m^2/s Lücker 8.73e-10
+OxygenSolubility = 3.89e-5 # m^3 O2/(mmHg m^3)  Lücker
+ReflectionCoefficient = 0.0  #from oxygen model
+
+[Tissue.Initial]
+InitialTissuePO2 = 0 # mmHg from oxygen model
+
+[Network.Initial]
+InitialPlasmaPO2 = 30 # mmHg Lücker
+InitialRBCPO2 = 60 # mmHg Lücker
+InitialHemoglobinSaturation = 0.3 # from oxygen model
+
+[Network.Boundaries]
+InflowPlasmaPO2 = 25.0 # mmHg Lücker
+InflowRBCPO2DA = 75 #75 #from Literature Analysis
+InflowRBCPO2AV = 40 #40 #from Literature Analysis
+#Inflow saturations are calculated in the problem using the Hill equation (to be in equilibrium with P_rbc)
+
+
+########################################################################
+# Grid settings
+########################################################################
+
+[Tissue.Grid]
+# REALISTIC MVN
+#LowerLeft = 0 0 0 # in m
+#UpperRight = 400e-6 400.0e-6 400.0e-6 # in m
+#Cells = 280 280 280
+
+# SINGLE VESSEL
+#LowerLeft = -50e-6 0 -50e-6 # in m
+#UpperRight = 50e-6 100e-6 50e-6 # in m
+#Cells = 100 100 100
+
+# U VESSEL
+#LowerLeft = 0 -50e-6 -50e-6 # in m
+#UpperRight = 100e-6 150e-6 50e-6 # in m
+#Cells = 100 200 100
+
+# HONEY COMB
+#LowerLeft = 0 -50e-6 -50e-6 # in m
+#UpperRight = 350e-6 310e-6 50e-6 # in m
+#Cells = 175 180 50
+
+# SUB GRAPH
+LowerLeft = 0 0 0 # in m
+UpperRight = 400e-6 400.0e-6 400.0e-6 # in m
+Cells = 160 160 160
+
+[Network.Grid]
+File = Network_7.dgf
+
+########################################################################
+#Time settings
+########################################################################
+
+[TimeLoop]
+TEnd = 300 # in s
+DtInitial = 3 # in s
+
+########################################################################
+# Assembly and linear solver settings
+########################################################################
+[Tissue.Assembly.NumericDifference]
+BaseEpsilon = 1e-8
+
+[Network.Assembly.NumericDifference]
+BaseEpsilon = 1e-8
+
+[BloodFlow.Newton]
+# this group refers to the Newton Solver used for the blood flow problem
+MaxRelativeShift = 5e-9
+EnableChop = false
+
+[Newton]
+# this group refers to the Newton Solver used for the entire problem
+MaxRelativeShift = 1e-7
+MaxSteps = 60
+EnableResidualCriterion = false
+ResidualReduction = 5e-7
+EnableShiftCriterion = true
+EnableChop = true # chop for better convergence
+Verbose = true
+WriteConvergence = true
+
+
+[LinearSolver]
+MaxIterations = 20000
+
+[MixedDimension]
+NumCircleSegments = 20
+
+
+########################################################################
+# Blood flow model --> Plasma Component
+########################################################################
+[Component]
+LiquidDensity = 1050
+LiquidDynamicViscosity = 0.0012

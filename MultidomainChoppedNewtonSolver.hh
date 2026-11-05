@@ -151,12 +151,20 @@ namespace Dumux {
                                     // uCurrentIter[id][dofIdxGlobal][priVarIdx] gives a scalar number:
                                     // primary variable value of dofIdxGlobal dof in domain with index id
                                     uCurrentIter[id][dofIdxGlobal][priVarIdx] = (uCurrentIter[id][dofIdxGlobal][priVarIdx] < 0.0) ? 0.0 : ((uCurrentIter[id][dofIdxGlobal][priVarIdx] > 1.0) ? 1.0 : uCurrentIter[id][dofIdxGlobal][priVarIdx]);
+                                    //uCurrentIter[id][dofIdxGlobal][priVarIdx] = (uCurrentIter[id][dofIdxGlobal][priVarIdx] < 0.0) ? 0.0 : uCurrentIter[id][dofIdxGlobal][priVarIdx];
                                     //if (hematocrit < 0.1)
                                     //    uCurrentIter[id][dofIdxGlobal][priVarIdx] = 0;
                                 else
-                                    //uCurrentIter[id][dofIdxGlobal][priVarIdx] = (uCurrentIter[id][dofIdxGlobal][priVarIdx] < 0.0) ? 0.0 : ((uCurrentIter[id][dofIdxGlobal][priVarIdx] > 500) ? 500 : uCurrentIter[id][dofIdxGlobal][priVarIdx]);
+                                    //uCurrentIter[id][dofIdxGlobal][priVarIdx] = (uCurrentIter[id][dofIdxGlobal][priVarIdx] < 0.0) ? 0.0 : ((uCurrentIter[id][dofIdxGlobal][priVarIdx] > 150) ? 150 : uCurrentIter[id][dofIdxGlobal][priVarIdx]);
                                     //constraint necessary to include properly the Tsoukias Flux with Lucker and Vadapalli functions
                                     uCurrentIter[id][dofIdxGlobal][priVarIdx] = (uCurrentIter[id][dofIdxGlobal][priVarIdx] < 0.0) ? 0.0 : uCurrentIter[id][dofIdxGlobal][priVarIdx];
+
+                                // check after clipping
+                                if (std::isnan(uCurrentIter[id][dofIdxGlobal][priVarIdx]) ||
+                                    std::isinf(uCurrentIter[id][dofIdxGlobal][priVarIdx]))
+                                    std::cout << "NaN/Inf after clipping: dof=" << dofIdxGlobal
+                                              << " priVar=" << priVarIdx
+                                              << " val=" << uCurrentIter[id][dofIdxGlobal][priVarIdx] << "\n";
                             }
                         }
                         else

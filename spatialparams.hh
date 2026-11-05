@@ -518,7 +518,7 @@ public:
                 if (intersection.boundary())
                 {
                     InflowP_rbcCapillaries_[eIdx] =  CapillaryInflowDistribution_Lyons2016(Grid_Discharge_hematocrit_[eIdx]);
-                    //InflowP_rbcCapillaries_[eIdx] =  25;
+                    //InflowP_rbcCapillaries_[eIdx] =  59;
                     break;
                 }
                 else
