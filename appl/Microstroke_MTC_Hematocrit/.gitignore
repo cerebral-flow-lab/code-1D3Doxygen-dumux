@@ -1,0 +1,12 @@
+build/
+cmake-build-debug/
+cmake-build-release/
+cmake-build-*/
+.idea/
+*.o
+*.a
+*.so
+*.out
+
+cmake-build-*/
+.idea/

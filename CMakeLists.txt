@@ -1,8 +1,27 @@
-# link the parameter file and the grid file to the build directory
-  dune_symlink_to_source_files(FILES params.input plot.py NEW_OCCLUSIONS_2NOV/Network_1_MVN2_best_hypoxic_occ_1.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_best_hypoxic_occ_2.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_best_hypoxic_occ_3.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_best_hypoxic_occ_4.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_high_flow_occ_1.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_high_flow_occ_2.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_high_flow_occ_3.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_high_flow_occ_4.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_low_flow_occ_1.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_low_flow_occ_2.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_low_flow_occ_3.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_low_flow_occ_4.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_worst_hypoxic_occ_1.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_worst_hypoxic_occ_2.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_worst_hypoxic_occ_3.dgf NEW_OCCLUSIONS_2NOV/Network_1_MVN2_worst_hypoxic_occ_4.dgf)
-dumux_add_test(
-    NAME example_microstroke_MTC_hematocrit
-    SOURCES main.cc
-    LABELS microstroke MTC hematocrit example
-    CMAKE_GUARD "( HAVE_UMFPACK AND dune-foamgrid_FOUND )"
-)
+cmake_minimum_required(VERSION 3.13)
+project(Stievano2026a CXX)
+
+if(NOT (dune-common_DIR OR dune-common_ROOT OR
+      "${CMAKE_PREFIX_PATH}" MATCHES ".*dune-common.*"))
+    string(REPLACE  ${PROJECT_NAME} dune-common dune-common_DIR
+      ${PROJECT_BINARY_DIR})
+endif()
+
+#find dune-common and set the module path
+find_package(dune-common REQUIRED)
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake/modules"
+  ${dune-common_MODULE_PATH})
+
+#include the dune macros
+include(DuneMacros)
+
+# start a dune project with information from dune.module
+dune_project()
+
+dune_enable_all_packages()
+
+add_subdirectory(appl)
+add_subdirectory(cmake/modules)
+
+# finalize the dune project, e.g. generating config.h etc.
+finalize_dune_project(GENERATE_CONFIG_H_CMAKE)

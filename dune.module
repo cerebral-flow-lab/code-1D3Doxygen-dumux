@@ -1,0 +1,12 @@
+################################
+# Dune module information file #
+################################
+
+# Name of the module
+Module: Stievano2026a
+Version: 1.0
+Maintainer: gaia.stievano@unibe.ch
+# Required build dependencies
+Depends: dumux
+# Optional build dependencies
+#Suggests:

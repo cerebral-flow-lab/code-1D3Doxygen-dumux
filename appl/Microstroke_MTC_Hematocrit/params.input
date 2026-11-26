@@ -86,7 +86,7 @@ Cells = 160 160 160
 
 
 [Network.Grid]
-File = NEW_OCCLUSIONS_ADJCAP_13NOV/Cut_MVN_PreAdjOcc_Group14_3Occ.dgf
+File = Network_1.dgf
 
 ########################################################################
 #Time settings
