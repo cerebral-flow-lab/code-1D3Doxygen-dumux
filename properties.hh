@@ -66,9 +66,9 @@
 #include "diffusiveflux.hh"
 #include "oxygencouplingmanager.hh"
 
-/*! NOTA BENE:
- * stiamo usando diffusivityflux.hh quindi usiamo direttamente il diff coeff definito nei params.input
- * come coeff di diffusione. L'effective diff coeff viene definito ma non utilizzato.
+/*! NOTE:
+ * we are using diffusivityflux.hh so we use directly the diff coeff defined in params.input
+ * Effective diff coeff is defined but not used.
  */
 
 

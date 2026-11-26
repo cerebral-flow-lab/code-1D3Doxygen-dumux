@@ -4,10 +4,10 @@
 
 [Problem]
 EnableGravity = false
-Name = NEW_OCCLUSIONS_2NOV/Network_8_low_flow_occ_2
+Name = Cut_MVN_PreAdjOcc_Group14_3Occ   #Insert here the name of the simulation
 
 [Tissue.Problem]
-OxygenConsumption = 0.55e-3  # cm^3 O2 / cm^3 / s    Lücker  BEFORE IT WAS 1e-3
+OxygenConsumption = 0.55e-3  # cm^3 O2 / cm^3 / s
 # this is the maximal oxygen consumption rate
 
 [Network.Problem]
@@ -26,9 +26,8 @@ P50InRBC = 47.9 # 26.4 mmHg(Clark), 47.9 mmHg (Lücker)
 HillExponent = 2.65 # 2.65 Clark (2.64 Lücker)
 
 [Oxygen]
-hdThreshold = 0.013395
-TsoukiasKType = 3 # 1=constant, 2=Lücker, 3=Vadapalli
-TsoukiasMTC = 2.67e-8 # m^3 O_2 s^-1 Torr^-1 m^-2 value 2.67e-8 from Giorgia's thesis for MVN (from Lucker for mean Hd = 0.37)
+TsoukiasKType = 3 #Select here the MTC for RBC-plasma flux:  1=constant, 2=Lücker, 3=Vadapalli
+TsoukiasMTC = 2.67e-8 # m^3 O_2 s^-1 Torr^-1 m^-2 (from Lucker for mean Hd = 0.37)
 K_floor = 0.065
 eps = 0.001
 
@@ -41,8 +40,13 @@ ClarkBindingCapacity = 4.93e+2 #Clark
 OxygenSolubilityPlasma = 2.82e-5 # m^3 O2 /(mmHg m^3) Lücker
 OxygenSolubilityRBC = 3.38e-5 # m^3 O2 /(mmHg m^3) Lücker
 OxygenSolubilityTissue = 3.89e-5   # m^3 O2 /(mmHg m^3)  Lücker
-# GouldBindingCapacity = 5.2e-1 # mL Oxygen/(mL RBC) Gould
-# GouldForwardRate = 50.0e-4 #s^-1 Gould   BEFORE IT WAS 50.0
+
+[RBCMembrane]
+Thickness = 7.5e-9  # m Trofimov
+O2Diffusivity = 1.21e-10  # m^2/s chosen because this is consistant with giorgias kcell for the RBC membrane
+PartitionCoefficient = 1.0 # 4.4  # - Battino
+RBCDiameter = 0.0  # m Unekawa  (set to zero to deactivate the new flux, or to 6.0e-6 to activate it for vessels with D>6.0e-6)
+RBCVolume = 45.5e-18  # m^3  de Jong
 
 [VesselWall]
 Thickness = 1e-6  #m from oxygen model (0.6e-6 from Lücker)
@@ -71,32 +75,18 @@ InflowRBCPO2AV = 40 #40 #from Literature Analysis
 
 [Tissue.Grid]
 # REALISTIC MVN
-#LowerLeft = 0 0 0 # in m
-#UpperRight = 400e-6 400.0e-6 400.0e-6 # in m
-#Cells = 280 280 280
-
-# SINGLE VESSEL
-#LowerLeft = -50e-6 0 -50e-6 # in m
-#UpperRight = 50e-6 100e-6 50e-6 # in m
-#Cells = 100 100 100
-
-# U VESSEL
-#LowerLeft = 0 -50e-6 -50e-6 # in m
-#UpperRight = 100e-6 150e-6 50e-6 # in m
-#Cells = 100 200 100
-
-# HONEY COMB
-#LowerLeft = 0 -50e-6 -50e-6 # in m
-#UpperRight = 350e-6 310e-6 50e-6 # in m
-#Cells = 175 180 50
-
-# SUB GRAPH
 LowerLeft = 0 0 0 # in m
 UpperRight = 400e-6 400.0e-6 400.0e-6 # in m
 Cells = 160 160 160
 
+# SINGLE VESSEL NEW
+# LowerLeft = -50e-6 0 -50e-6 # in m
+# UpperRight = 50e-6 150e-6 50e-6 # in m
+# Cells = 40 60 40   # trying to keep refinement at 2.5 microns per cell
+
+
 [Network.Grid]
-File = NEW_OCCLUSIONS_2NOV/Network_8_low_flow_occ_2.dgf
+File = NEW_OCCLUSIONS_ADJCAP_13NOV/Cut_MVN_PreAdjOcc_Group14_3Occ.dgf
 
 ########################################################################
 #Time settings

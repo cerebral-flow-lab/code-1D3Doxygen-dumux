@@ -111,19 +111,6 @@ public:
         return 0.0;
     }
 
-    // restrict volume fraction available for diffusion by a network geometry
-    //template<class NetworkGeometry>
-    //void maskNetworkGeometry(const NetworkGeometry& networkGeometry)
-    //{
-    //    const auto& gg = this->gridGeometry();
-    //    for (const auto& element : elements(gg.gridView()))
-    //    {
-    //        const auto eIdx = gg.elementMapper().index(element);
-    //        const bool inside = networkGeometry.contains(element.geometry().center());
-    //        if (inside)
-    //            diffusiveVolumeFraction_[eIdx] = 1e-5;
-    //    }
-    //}
 
     // [[/codeblock]]
     //
@@ -271,23 +258,6 @@ public:
     // the hematocrit (as given in the grid data)
     Scalar tube_hematocrit(std::size_t eIdxGlobal) const
     { return tube_hematocrit_[eIdxGlobal];}
-
-    // the discharge hematocrit (computed from tube)
-    //Scalar compute_discharge_hematocrit(std::size_t eIdxGlobal) const
-    //    {
-    //        const auto ht = tube_hematocrit(eIdxGlobal);  // Tube haematocrit
-    //        const auto diameter_um = 1.e6 * vesselDiameter_[eIdxGlobal];  // Vessel diameter in micro meters
-    //        using std::exp;
-    //        auto x_tmp = 1. + 1.7 * exp(-0.35 * diameter_um) - 0.6 * exp(-0.01 * diameter_um);
-    //        auto x_bound = x_tmp;
-    //        if (x_tmp > 0.99) // Bound x to values < 1. Equation in paper is only valid for x < 1.
-    //            x_bound = 0.99;
-    //        using std::sqrt;
-    //        auto hd = -x_bound / (2 - 2 * x_bound) + sqrt( (x_bound / (2 - 2 * x_bound)) * (x_bound / (2 - 2 * x_bound)) + ht / (1 - x_bound));
-    //        if (hd > 0.99)
-    //            hd = 0.99;
-    //        return hd;
-    //    }
 
     // the hd hematocrit (as given in the grid data)
     Scalar Grid_Discharge_hematocrit(std::size_t eIdxGlobal) const
@@ -462,7 +432,6 @@ public:
         index_dgf_.resize(numElements);
         //tube_hematocrit_.resize(numElements);
         flowrate_.resize(numElements);
-        //discharge_hematocrit_.resize(numElements);
         Grid_Discharge_hematocrit_.resize(numElements);
         rbc_velocity_.resize(numElements);
         nkind_.resize(numElements);
@@ -494,12 +463,7 @@ public:
             vesselDiameter_[eIdx] = gridData.parameters(level0element)[1];
             vesselSegmentLength_[eIdx] = element.geometry().volume();
             index_dgf_[eIdx] = gridData.parameters(level0element)[2];
-            //tube_hematocrit_[eIdx] = gridData.parameters(level0element)[3];
-            //discharge_hematocrit_[eIdx] = compute_discharge_hematocrit(eIdx);
             QxHD_[eIdx] = abs(gridData.parameters(level0element)[4]*gridData.parameters(level0element)[3]);
-            //if (gridData.parameters(level0element)[4]< 1e-18)
-            //    flowrate_[eIdx] = 1e-18;
-            //else
             flowrate_[eIdx] = gridData.parameters(level0element)[4];
             Grid_Discharge_hematocrit_[eIdx] = gridData.parameters(level0element)[3];
             rbc_velocity_[eIdx] = gridData.parameters(level0element)[5];
@@ -510,8 +474,9 @@ public:
             connectivity_1[eIdx] = gridData.parameters(level0element)[10];
 
             //Assigns a P_rbc inflow (only for the elements on the boundaries)
-            //The choice is between the 2 functions:
+            //The choice is between using a constant value or the 2 functions:
             // CapillaryInflowGaussianDistribution_Lyons2016 and CapillaryInflowDistribution_Lyons2016 defined below
+
             InflowP_rbcCapillaries_[eIdx] = -1;
             for (const auto& intersection : intersections(gg.gridView(), element))
             {
@@ -596,8 +561,6 @@ public:
                       const SubControlVolumeFace& scvf) const
     {
         assert(!volumeFluxes_.empty());
-        //if(scvf.insideScvIdx()>25878 & scvf.insideScvIdx()<26064)
-        //    std::cout << "indice scvf " << scvf.index() << "indice element " << scvf.insideScvIdx() << "flux " << volumeFluxes_[scvf.index()] << " ";
         return volumeFluxes_[scvf.index()];
     }
 

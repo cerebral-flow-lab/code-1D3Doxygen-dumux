@@ -159,12 +159,6 @@ namespace Dumux {
                                     //constraint necessary to include properly the Tsoukias Flux with Lucker and Vadapalli functions
                                     uCurrentIter[id][dofIdxGlobal][priVarIdx] = (uCurrentIter[id][dofIdxGlobal][priVarIdx] < 0.0) ? 0.0 : uCurrentIter[id][dofIdxGlobal][priVarIdx];
 
-                                // check after clipping
-                                if (std::isnan(uCurrentIter[id][dofIdxGlobal][priVarIdx]) ||
-                                    std::isinf(uCurrentIter[id][dofIdxGlobal][priVarIdx]))
-                                    std::cout << "NaN/Inf after clipping: dof=" << dofIdxGlobal
-                                              << " priVar=" << priVarIdx
-                                              << " val=" << uCurrentIter[id][dofIdxGlobal][priVarIdx] << "\n";
                             }
                         }
                         else

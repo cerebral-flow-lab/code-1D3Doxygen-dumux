@@ -68,7 +68,6 @@ namespace Dumux {
             OxygenPartialPressureInPlasma_= this->priVars()[0];
             OxygenPartialPressureInRBC_= this->priVars()[1];
             Saturation_= this->priVars()[2];
-            //hematocrit_ = problem.spatialParams().compute_discharge_hematocrit(scv.elementIndex());
             hematocrit_ = problem.spatialParams().Grid_Discharge_hematocrit(scv.elementIndex());
             capillary_diameter_ = problem.spatialParams().vesselDiameter(scv.elementIndex());
             nkind_ = problem.spatialParams().Nkind(scv.elementIndex());

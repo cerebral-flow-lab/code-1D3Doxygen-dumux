@@ -127,12 +127,6 @@ int main(int argc, char** argv) {
     auto gridGeometry3D = std::make_shared<GridGeometry3D>(gridView3D);
     auto gridGeometry1D = std::make_shared<GridGeometry1D>(gridView1D);
 
-    //added later
-    //using GridView = typename GridGeometry3D::GridView;
-    //using Element = typename GridView::template Codim<0>::Entity;
-    //using FVElementGeometry = typename GridGeometry3D::LocalView;
-    //using SubControlVolume = typename GridGeometry3D::SubControlVolume;
-    //using ElementVolumeVariables = typename GetPropType<TypeTag, Properties::GridVolumeVariables>::LocalView;
 
     // print info about the grid setup time
     const auto gridSetupTime = timer.elapsed();
@@ -190,30 +184,6 @@ int main(int argc, char** argv) {
         {
             const auto scvf_Idx = scvf.index(); //The global index of this sub control volume face
             const auto scv_Idx = scvf.insideScvIdx(); //The global index of the sub control volume
-            //auto oldbloodPressureScvf = transportProblem1D->bloodPressureScvf(old_scvf_Idx);
-            //auto bloodPressureScvf = transportProblem1D->bloodPressureScvf(scvf_Idx);
-            //if (scvf_Idx % 2 == 1)
-            //{
-            //    std::cout<< "old " << oldbloodPressureScvf << " new" << bloodPressureScvf << std::endl;
-            //    if(oldbloodPressureScvf >bloodPressureScvf)
-            //    {
-                    //inflow --> negative flux
-            //        MicrobloomFluxes_scvf[old_scvf_Idx] = - abs(MicrobloomFluxes[scv_Idx]);
-                    //outflow --> positive flux
-            //        MicrobloomFluxes_scvf[scvf_Idx] = abs(MicrobloomFluxes[scv_Idx]);
-            //    }
-            //    else if(oldbloodPressureScvf < bloodPressureScvf)
-            //    {
-                    //outflow --> positive flux
-            //        MicrobloomFluxes_scvf[old_scvf_Idx] = abs(MicrobloomFluxes[scv_Idx]);
-                    //inflow --> negative flux
-            //        MicrobloomFluxes_scvf[scvf_Idx] = - abs(MicrobloomFluxes[scv_Idx]);
-            //    }
-            //}
-            //if (scvf_Idx % 2 == 0)
-            //{
-            //    old_scvf_Idx = scvf_Idx;
-            //}
 
             if (bloodVolumeFluxes[scvf_Idx]>=0)
             {
@@ -227,20 +197,14 @@ int main(int argc, char** argv) {
             }
 
             DifferenceVolFlux_scv[scv_Idx] = abs(DumuxVol_scv[scv_Idx]-MicrobloomFluxes[scv_Idx])/DumuxVol_scv[scv_Idx];
-
-            //if (abs(MicrobloomFluxes_scvf[scvf_Idx])== 0)
-            //{
-            //     bloodVolumeFluxes[scvf_Idx]=0;
-            //     DumuxVol_scv[scv_Idx]=0;
-                 //FilteredDumuxVol_scv[scv_Idx] =0;
-            //}
         }
     }
 
     ////////////////////////////
     ////Set volume fluxes
-    ////////////////////////////
+
     const auto& transportFluxes = MicrobloomFluxes_scvf;   // or bloodVolumeFluxes (if you want to use Dumux flux)
+    // const auto& transportFluxes = bloodVolumeFluxes;
     transportProblem1D->spatialParams().setVolumeFluxes(transportFluxes);
 
 
@@ -249,7 +213,7 @@ int main(int argc, char** argv) {
     // ### Solution vector
     //
     // [[codeblock]]
-    // the solution vector (here: mole fractions of the transported solute)
+    // the solution vector
     CoupledModelTraits::SolutionVector sol;
     transportProblem3D->applyInitialSolution(sol[domain3D]);
     transportProblem1D->applyInitialSolution(sol[domain1D]);
@@ -289,21 +253,21 @@ int main(int argc, char** argv) {
     VtkOutputModule<GridVariables1D, Solution1D> vtkWriter1D(*gridVariables1D, sol[domain1D], transportProblem1D->name());
     GetPropType<Model1D, Properties::IOFields>::initOutputModule(vtkWriter1D);
 
-    // we compute with mole fraction as primary variables because they are continuous across material interfaces
-    // for the output, we compute fluid concentration c = rho*x and total/voxel concentration ct = porosity*c
-    // mmol/l is equivalent to mol/m^3, the balance equation is in mol/s (change of tracer amount per time)
 
-    //vtkWriter1D.addVolumeVariable( [](const auto& v){ return v.hematocrit(); }, "prova");
-    //vtkWriter3D.addVolumeVariable( [](const auto& v){ return v.partialPressure()*v.OxygenSolubilityTissue()*v.porosity(); }, "c total");
+
     vtkWriter3D.addVolumeVariable( [&](const auto& v){ return transportProblem3D->Mich_Menten(v.partialPressure(),v.OxygenConsumption()); }, "MichMentenSource");
     vtkWriter3D.addVolumeVariable( [&](const auto& v){ return transportProblem3D->ConstConsumption(); }, "ConstConsumption");
     vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->ClarkReactionRate(v.OxygenPartialPressureInRBC(), v.saturation(), v.P50InRBC(), 44.0, v.HillExponent()); }, "clark");
-    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->TransMembraneFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "TransMembraneFlux");
-    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->RBCPlasmaFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "RBCPlasmaFlux");  // NEW FUNCTION!
-    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->K_Luc(v.hematocrit(),v.capillary_diameter());}, "K_Luc");  // NEW FUNCTION!
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->PlasmaTissueFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "PlasmaTissueFlux");
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->RBCTissueFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "RBCTissueFlux");
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->RBCPlasmaFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "RBCPlasmaFlux");
+
+    // vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->TransMembraneFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "TransMembraneFlux");
+    // vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->RBCPlasmaFlux(v.element_index(), sol[domain1D], *gridVariables1D);}, "RBCPlasmaFlux");  // NEW FUNCTION!
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->K_Luc(v.hematocrit(),v.capillary_diameter());}, "K_Luc");
     // Only valid if the method used is Vadapalli for the RBC-Plasma flux since the K_cell depends on saturation
     vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->conversionHdHt(v.hematocrit(),v.capillary_diameter());}, "ht");
-    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->K_Vad(v.saturation(),v.hematocrit(),v.capillary_diameter());}, "K_Vad"); // NEW FUNCTION!
+    vtkWriter1D.addVolumeVariable( [&](const auto& v){ return transportProblem1D->K_Vad(v.saturation(),v.hematocrit(),v.capillary_diameter());}, "K_Vad");
     vtkWriter1D.addVolumeVariable( [&](const auto& v){ return v.OxygenPartialPressureInRBC() - v.OxygenPartialPressureInPlasma();}, "EAT");
 
     //vtkWriter3D.addField(transportProblem3D->spatialParams().distance(), "distance from center(m)");
@@ -311,11 +275,7 @@ int main(int argc, char** argv) {
     vtkWriter3D.addField(transportProblem3D->spatialParams().y(), "y_center");
     vtkWriter3D.addField(transportProblem3D->spatialParams().z(), "z_center");
 
-    // // MICHAELIS-MENTEN KINETIC with 1mmHg reaction rate coefficient
-    // moleFraction must be multiplied by rho/alfa (molar_density/solubility) to obtain the partial pressure
-    // vtkWriter3D.addVolumeVariable( [](const auto& v){ return -1e-3*v.moleFraction(0,0)*v.molarDensity() / 3.89e-5*(1.0 + v.molarDensity()*v.moleFraction(0,0)/3.89e-5); }, "source (mol/(s*m^3))");
-    // for the network domain we want to output the vessel lumen radius for visualization
-    // and the outer vessel radius (where we couple with the tissue domain)
+
     vtkWriter1D.addField(transportProblem1D->spatialParams().getConnectivities_0(), "connectivities_0");
     vtkWriter1D.addField(transportProblem1D->spatialParams().getConnectivities_1(), "connectivities_1");
     vtkWriter1D.addField(transportProblem1D->spatialParams().getGeneration(), "generation");
@@ -336,8 +296,6 @@ int main(int argc, char** argv) {
     vtkWriter1D.addField(transportProblem1D->spatialParams().getBoundaryPressure(), "BoundaryPressure");
     vtkWriter1D.addField(DumuxVol_scv, "Original Dumux Volume Flux");
     vtkWriter1D.addField(DifferenceVolFlux_scv, "Relative Volume Flux Difference");
-    //vtkWriter1D.addVolumeVariable( [](const auto& v){ return v.OxygenPartialPressureInPlasma()*v.OxygenSolubilityPlasma(); }, "c_plasma");
-    //vtkWriter1D.addVolumeVariable( [](const auto& v){ return v.OxygenPartialPressureInRBC()*v.OxygenSolubilityRBC(); }, "c_RBC");
     vtkWriter1D.addField(transportProblem1D->spatialParams().distance(), "distance from center(m)");
     vtkWriter1D.addField(transportProblem1D->spatialParams().x(), "x_center");
     vtkWriter1D.addField(transportProblem1D->spatialParams().y(), "y_center");
@@ -413,6 +371,7 @@ int main(int argc, char** argv) {
     transportProblem3D->computeConsumptionIntegral(sol[domain3D], *gridVariables3D);
     transportProblem3D->computeSolutionIntegral(sol[domain3D], *gridVariables3D);
     transportProblem1D->computeSolutionIntegral(sol[domain1D], *gridVariables1D);
+    // transportProblem1D->computeBoundaryOxygenFlux(sol[domain1D], *gridVariables1D, bloodVolumeFluxes);
     transportProblem1D->computeBoundaryOxygenFlux(sol[domain1D], *gridVariables1D, transportFluxes);
     transportProblem1D->computeBoundaryFlags(sol[domain1D], *gridVariables1D);
 

@@ -30,24 +30,7 @@
 // (Neumann or Robin-type boundary conditions, weakly imposed) called
 //--somewhat not general enough--`Neumann` in DuMu<sup>x</sup>.
 //
-// The subdomain problems are coupled to each other. This is evident from the
-// coupling manager pointer that is stored in each subdomain problem (and the
-// interface function `couplingManager()` giving access to the coupling manager object).
-// This access is used in the `addPointSources()` and `pointSource(...)` functions.
-// One point source (in this context) represents a quadrature point for the coupling
-// condition integral. This means, we implement
-//
-// ```math
-// \vert P \vert C_M D \bar{\varrho} (x^\bigcirc_\mathrm{T} - x_\mathrm{B}) w_i \mathrm{d}s_i
-// ```
-//
-// where $`w_i`$ is the weight and $`\mathrm{d}s_i`$ (units of m) the integration element at
-// the quadrature point. The units of the resulting term is mol/s (tracer amount per meter and second),
-// which are the units of the one-dimensional balance equation integrated over one dimensional control volumes.
-// We are integrating conceptually over the surface of the vessel. The quantity
-// $`x^\bigcirc_\mathrm{T}`$ is the perimeter average of the 3D mole fraction field. This is not
-// directly visible in the code since the chosen coupling manager determined what to return here
-// for the 1D and 3D mole fraction depending on the coupling scheme.
+
 //
 // [[content]]
 //
@@ -65,11 +48,6 @@
 //
 // # The `TissueTransportProblem` class
 // We start with the tissue transport with boundary, initial condition and sources.
-// To set the initial condition, the problem reads some parameters from the configuration file
-// `params.input`. Concentration is defined by $`c = \varrho x`$. This is usually a more
-// convenient quantity which is why we read this from the configuration file.
-// (What we read from the configuration file is entirely up to us. You can simply swap
-// the parameter name in the `getParam` command and adapt the configuration file to provide the parameter.)
 //
 // [[codeblock]]
 namespace Dumux {
@@ -129,47 +107,34 @@ public:
         wallThickness_ = getParam<Scalar>("VesselWall.Thickness", 1e-6); // m
         wallDiffCoeff_ = getParam<Scalar>("VesselWall.DiffusionCoefficientCapillaryWall", 8.73e-10)/wallThickness_;
         solubilityWall_ = getParam<Scalar>("VesselWall.OxygenSolubility", 3.89e-5); // ml O2/(mmHg cm^3)
+        sigma_ = getParam<Scalar>("VesselWall.ReflectionCoefficient", 0.0); // -
+        wallPartCoeff_ = 1 - sigma_; // -
 
+        // the actual wall diffusion coefficient (not divided by thickness like wallDiffCoeff_)
+        wallDiffCoeffActual_ = getParam<Scalar>("VesselWall.DiffusionCoefficientCapillaryWall", 8.73e-10); // m^2/s
+
+        // RBC parameters
+        RBCMembraneThickness_ = getParam<Scalar>("RBCMembrane.Thickness", 7.5e-9);  // m
+        RBCMembraneDiffCoeff_ = getParam<Scalar>("RBCMembrane.O2Diffusivity", 7.1011e-12);  // m^2/s
+        RBCMembranePartCoeff_ = getParam<Scalar>("RBCMembrane.PartitionCoefficient", 1.0);  // -
+        RBCDiameter_ = getParam<Scalar>("RBCMembrane.RBCDiameter", 6.0e-6);  // m
+        RBCVolume_ = getParam<Scalar>("RBCMembrane.RBCVolume", 45.5e-18);  // m^3
     }
 
 
     // name (used for output)
     const std::string& name() const
     { return name_; }
-    // [[/codeblock]]
-    //
-    // We set the initial condition as a Gaussian
-    //
-    // ```math
-    // x(t=0) = \frac{c}{\varrho} \operatorname{exp}\left( -\frac{x-x_0}{2 \sigma_x^2}
-    // -\frac{y-y_0}{2 \sigma_y^2}-\frac{z-z_0}{2 \sigma_z^2} \right)
-    //```
-    //
-    // if the Gaussian is very wide, this essentially corresponds to a constant value.
-    //
-    // [[codeblock]]
+
     // initial conditions (called when setting initial solution)
     PrimaryVariables initialAtPos(const GlobalPosition& globalPos) const
     { return PrimaryVariables({InitialTissuePO2_}); }
-    //PrimaryVariables initialAtPos(const GlobalPosition& globalPos) const
-    //{
-    //    return PrimaryVariables({0.001/1000*0.018*std::exp(-(globalPos[0] - 100e-6)*(globalPos[0] - 100e-6)/(2*1*1)-(globalPos[1] - 100e-6)*(globalPos[1] - 100e-6)/(2*1*1)-(globalPos[2] - 100e-6)*(globalPos[2] - 100e-6)/(2*1*1))});
-    //}
 
-    // [[/codeblock]]
-
-    // We set the boundary condition to boundary flux (or Neumann conditions)
-    // and specify zero flux everywhere for the tissue domain
-    //
-    // [[codeblock]]
     BoundaryTypes boundaryTypesAtPos(const GlobalPosition& globalPos) const
     {
         BoundaryTypes values;
         values.setAllNeumann();
-        //if (globalPos[0] < 1e-7)
-        //    values.setAllDirichlet();
-        //else
-        //    values.setAllNeumann();
+
         return values;
     }
 
@@ -183,14 +148,13 @@ public:
     {
         // no-flow conditions / symmetry conditions
         ResidualVector values(0.0);
-        //values[TissueIndices::plasmaEqIdx] = 1e-6;
+
         return values;
     }
 
     ResidualVector dirichletAtPos(const GlobalPosition& globalPos) const
     {
         ResidualVector values(0.0);
-        //values[TissueIndices::plasmaEqIdx] = 5;
         return values;
     }
 
@@ -226,32 +190,58 @@ public:
         // compute source at every integration point
         const Scalar pO21D = this->couplingManager().lowDimPriVars(source.id())[0];
         const Scalar pO23D = this->couplingManager().bulkPriVars(source.id())[0];
-        //const Scalar pO2RBC1D = this->couplingManager().lowDimPriVars(source.id())[1];
+        const Scalar pO2RBC1D = this->couplingManager().lowDimPriVars(source.id())[1];
 
 
         // get the segment radius (outer radius) --> lumen radius + 1um wall thickness (defined in spatial params)
         const Scalar radius = this->couplingManager().radius(source.id());
+
+        // get the inner radius and diameter (required for the flux activation)
+        const Scalar innerRadius = this->couplingManager().innerRadius(source.id());
+        const Scalar innerDiameter = 2*innerRadius;
+
+
         //////////////////////////
         //// WARNING ////////
-        /////// In order to do this I added the function hematocrit() in the file
-        ////// dumux/multidomain/embedded/couplingmanager1d3d_average.hh (since I'm using the average coupling manager)
-        ////// Lines 428-432
-        //////    //! Return a reference to the bulk problem
-        //    Scalar hematocrit(std::size_t id) const
-        //    {
-        //        const auto& data = this->pointSourceData()[id];
-        //        return this->problem(lowDimIdx).spatialParams().Grid_Discharge_hematocrit(data.lowDimElementIdx());
-        //    }
-        ///////
+        /////// In order to do this I added the functions hematocrit() and innerRadius() in the file
+        ////// dumux/multidomain/embedded/couplingmanager1d3d_surface.hh (since I'm using the surface coupling manager)
+        /////// just as a function by itself in the public: section
+        // Scalar hematocrit(std::size_t id) const
+        // {
+        //     const auto& data = this->pointSourceData()[id];
+        //     return this->problem(lowDimIdx).spatialParams().Grid_Discharge_hematocrit(data.lowDimElementIdx());
+        // }
+        // Scalar innerRadius(std::size_t id) const
+        // {
+        // 	   const auto& data = this->pointSourceData()[id];
+        // 	   return this->problem(lowDimIdx).spatialParams().vesselRadius(data.lowDimElementIdx());
+        // }
 
-        //const Scalar hd = this->couplingManager().hematocrit(source.id());
-        // diffusive flux across membrane
-        auto transMembraneFlux = -2*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO21D); //- 0.9*2*hd*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO2RBC1D);
-        transMembraneFlux *= source.quadratureWeight()*source.integrationElement();
-        values[0] = transMembraneFlux;
-        //values[0]=0;
-        source = values;
-        //source = 0;
+
+        const Scalar hd = this->couplingManager().hematocrit(source.id());
+        const Scalar ht = conversionHdHt(hd, innerDiameter);
+
+        if (RBCDiameter_ >= innerDiameter) {  // if RBC gets deformed, include RBC tissue direct flux and scale the fluxes
+            // calcualte the permeability of the combined RBC membrane and tissue wall
+            const auto RBCTissuePermeability = MayerOvertonPermeability(RBCMembraneThickness_, RBCMembranePartCoeff_, RBCMembraneDiffCoeff_, wallThickness_, wallPartCoeff_, wallDiffCoeffActual_);
+
+            // calculate oxygen fluxes both from the tissue and RBC, and add them together
+            auto plasmaComponent = -(1-ht)*(1.0-sigma_)*2*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO21D);
+            auto RBCComponent = - ht*2*M_PI*radius*RBCTissuePermeability*solubilityWall_*(pO23D - pO2RBC1D);
+            auto transMembraneFlux = plasmaComponent + RBCComponent;
+
+            transMembraneFlux *= source.quadratureWeight()*source.integrationElement();
+
+            values[0] = transMembraneFlux;
+            source = values;
+        } else { // if not deformed, use the same method as before: only plasma-tissue flux, unscaled
+            auto transMembraneFlux = -(1.0-sigma_)*2*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO21D);
+
+            transMembraneFlux *= source.quadratureWeight()*source.integrationElement();
+            values[0] = transMembraneFlux;
+            source = values;
+        }
+
     }
 
     // additional volumetric source term in mol/(s*m^3), i.e. metabolic consumption
@@ -264,18 +254,12 @@ public:
                           const ElementVolumeVariables& elemVolVars,
                           const SubControlVolume &scv) const
     {
-        //return {0.0};
         ResidualVector source(0.0);
-        // Michaelis menten kinetic with 1mmHg reaction rate coefficient
-        // x02 must be multiplied by rho/alfa (molar_density/solubility)
-        // to obtain the partial pressure
+
         const auto volVars = elemVolVars[scv];
         const auto PO2 = volVars.partialPressure();
-        //source[0] = Smooth_Oxygen_Consumption(PO2, oxygenConsumption_);
-        //source[0]=ConstConsumption();
-        //source[0]=0;
+
         source[0]= Mich_Menten(PO2, oxygenConsumption_);
-        //const auto sourceFactor = sourceFactor_[scv.elementIndex()];
         return source;
     }
 
@@ -283,8 +267,27 @@ public:
     { return -oxygenConsumption*(PO2 / (1.0 + PO2)); // m^3 O2/m^3/
     }
 
+    // Compute permeability coefficient for RBC-tissue flux (using Mayer-Overton law, and membranes in series)
+    Scalar MayerOvertonPermeability(Scalar L_rbc, Scalar Kp_rbc, Scalar D_rbc, Scalar L_wall, Scalar k_wall, Scalar D_wall) const
+    {
+        return 1/(L_rbc/(Kp_rbc*D_rbc) + L_wall/(k_wall*D_wall));
+    }
+
     Scalar ConstConsumption() const
     { return -1e-6; // m^3 O2/m^3/
+    }
+
+    // Convert the values from Hd to Ht
+    Scalar conversionHdHt(Scalar H, Scalar diam) const
+    {
+        Scalar diam_mic; //vessel diameter in microns
+        Scalar a;   // variable that depend only on the diameter
+        Scalar Ht;  // tube hematocrit
+
+        diam_mic = diam*1e6;  // the Pries' formula needs the diameter in um
+        a = 1 + 1.7 * std::exp(-0.415*diam_mic) - 0.6 * std::exp(-0.011*diam_mic); // formula from Pries et al. 1990
+        Ht = std::pow(H,2)*(1-a) + a*H;
+        return Ht;
     }
 
     Scalar Smooth_Oxygen_Consumption(Scalar PO2, Scalar oxygenConsumption) const
@@ -302,57 +305,10 @@ public:
             return -oxygenConsumption*(PO2 / (1.0 + PO2)); // m^3 O2/m^3/
     }
 
-    // [[/codeblock]]
 
-    // restrict volume fraction available for diffusion by a network geometry
-    //template<class NetworkGeometry>
-    //void maskNetworkGeometry(const NetworkGeometry& networkGeometry)
-    //{
-    //    const auto& gg = this->gridGeometry();
-    //    for (const auto& element : elements(gg.gridView()))
-    //    {
-    //        const auto eIdx = gg.elementMapper().index(element);
-    //        const bool inside = networkGeometry.contains(element.geometry().center());
-    //        if (inside)
-    //            sourceFactor_[eIdx] = 0.0;
-    //    }
-
-    //    this->spatialParams().maskNetworkGeometry(networkGeometry);
-    //}
-
-
-    // Compute the current contrast agent amount in mole in the whole tissue
-    // This function is used from the main file to write output.
-    //
-    // [[codeblock]]
-    template<class SolutionVector, class GridVariables>
-    Scalar computeTracerAmount(const SolutionVector& sol, const GridVariables& gridVars)
-    {
-        Scalar totalAmount(0.0);
-        auto fvGeometry = localView(this->gridGeometry());
-        auto elemVolVars = localView(gridVars.curGridVolVars());
-        for (const auto& element : elements(this->gridGeometry().gridView()))
-        {
-            fvGeometry.bindElement(element);
-            elemVolVars.bindElement(element, fvGeometry, sol);
-
-            for (const auto& scv : scvs(fvGeometry))
-            {
-                const auto& volVars = elemVolVars[scv];
-                const auto localAmount = volVars.porosity()
-                    *volVars.partialPressure()*volVars.OxygenSolubilityTissue()
-                    *scv.volume()*volVars.extrusionFactor();
-                totalAmount += localAmount;
-            }
-        }
-
-        return totalAmount;
-    }
-    // [[/codeblock]]
 
     //! Called after every time step
     //! Output the total global exchange term
-    //taken from oxygen model
     template<class SolutionVector, class GridVariables>
     void computeSourceIntegral(const SolutionVector& sol, const GridVariables& gridVars)
     {
@@ -403,7 +359,6 @@ public:
         }
 
         std::cout << "-- Tissue: Oxygen Amount: " << std::scientific << source << " \n";
-        //std::cout << "Average P_T " << average/numElements << " \n";
     }
 
     //! Called after every time step
@@ -442,8 +397,9 @@ private:
     static constexpr Scalar eps_ = 1.5e-7;
     std::string name_;
 
-    Scalar diffusionCoefficient_, wallThickness_, wallDiffCoeff_, solubilityWall_, InitialTissuePO2_ ;
+    Scalar diffusionCoefficient_, wallThickness_, wallDiffCoeff_, solubilityWall_, sigma_, InitialTissuePO2_ ;
     Scalar oxygenConsumption_, OxygenSolubilityTissue_;
+    Scalar wallDiffCoeffActual_, wallPartCoeff_, RBCMembraneThickness_, RBCMembraneDiffCoeff_, RBCMembranePartCoeff_, RBCDiameter_, RBCVolume_;
     //std::vector<Scalar> sourceFactor_;
     std::shared_ptr<CouplingManager> couplingManager_;
 };
@@ -453,8 +409,6 @@ private:
 // # The `NetworkTransportProblem` class
 // We continue with the network transport with boundary, initial condition and sources.
 // The implementation is quite similar to the tissue domain.
-// This time the boundary function is more complex as we also take into account
-// advective transport over the network boundaries to blood flow.
 //
 // [[codeblock]]
 template <class TypeTag>
@@ -501,24 +455,31 @@ public:
     {
         //read parameters from input file
         name_ = getParam<std::string>("Problem.Name") + "_1d_transport";
-        hdThreshold = getParam<Scalar>("Oxygen.hdThreshold", 1e-3);
         tsoukiasKType_ = getParam<int>("Oxygen.TsoukiasKType", 1); // 1=constant, 2=Lucker, 3=Vadapalli
         K_floor = getParam<Scalar>("Oxygen.K_floor", 0.065);
         eps = getParam<Scalar>("Oxygen.eps", 0.01);
 
         wallThickness_ = getParam<Scalar>("VesselWall.Thickness", 1e-6); // m
+        wallDiffCoeffActual_ = getParam<Scalar>("VesselWall.DiffusionCoefficientCapillaryWall", 8.73e-10); // m^2/s
         wallDiffCoeff_ = getParam<Scalar>("VesselWall.DiffusionCoefficientCapillaryWall", 8.73e-10)/wallThickness_; // cm/s
         solubilityWall_ = getParam<Scalar>("VesselWall.OxygenSolubility", 3.89e-5); // ml O2/(mmHg cm^3)
+        sigma_ = getParam<Scalar>("VesselWall.ReflectionCoefficient", 0.0);
         dissRate_ = getParam<Scalar>("Oxygen.DissociationRate", 44.0); //s^-1  from Lücker
         OxygenMolarVolume_ = getParam<Scalar>("Oxygen.OxygenMolarVolume", 2.54e-2);
         OxygenBindingCapacity_ = getParam<Scalar>("Oxygen.MolarDensityHeme", 2.03e+1)*OxygenMolarVolume_;
-        Beta_ = getParam<Scalar>("Oxygen.GouldBindingCapacity", 5.2e-1); // mL Oxygen/(mL RBC) from Gould
-        //K_f = getParam<Scalar>("Oxygen.GouldForwardRate", 50.0); //s^-1 from Gould
         K_cell = getParam<Scalar>("Oxygen.TsoukiasMTC", 1e-4); //ml O_2 s^-1 Torr^-1 m^-2 from Vadapalli et al.
         OxygenSolubilityPlasma_ = getParam<Scalar>("Oxygen.OxygenSolubilityPlasma", 2.82e-5); // m^3 O2 /(mmHg m^3) Lücker
         OxygenSolubilityRBC_ = getParam<Scalar>("Oxygen.OxygenSolubilityRBC", 3.38e-5); // m^3 O2 /(mmHg m^3) Lücker
         HillExponent_ = getParam<Scalar>("Network.SpatialParams.HillExponent", 2.65);
         P50InRBC_ = getParam<Scalar>("Network.SpatialParams.P50InRBC", 47.9);
+        wallPartCoeff_ = 1 - sigma_;
+
+        // RBC parameters
+        RBCMembraneThickness_ = getParam<Scalar>("RBCMembrane.Thickness", 7.5e-9);  // m
+        RBCMembraneDiffCoeff_ = getParam<Scalar>("RBCMembrane.O2Diffusivity", 7.1011e-12);  // m^2/s
+        RBCMembranePartCoeff_ = getParam<Scalar>("RBCMembrane.PartitionCoefficient", 1.0);  // -
+        RBCDiameter_ = getParam<Scalar>("RBCMembrane.RBCDiameter", 6.0e-6);  // m
+        RBCVolume_ = getParam<Scalar>("RBCMembrane.RBCVolume", 45.5e-18);  // m^3
 
         // initial conditions
         InitialPlasmaPO2_ = getParam<Scalar>("Network.Initial.InitialPlasmaPO2", 40.0); // mmHg from Lücker
@@ -529,12 +490,6 @@ public:
         inflowPlasmaPO2_ = getParam<Scalar>("Network.Boundaries.InflowPlasmaPO2", 40.0); // mmHg from Lücker
         inflowRBCPO2DA_ = getParam<Scalar>("Network.Boundaries.InflowRBCPO2DA", 0.761);
         inflowRBCPO2AV_ = getParam<Scalar>("Network.Boundaries.InflowRBCPO2AV", 0.347);
-
-        // clearance at sides by diffusion
-        // a boundaryMembraneCoefficient_ of zero means zero gradient / zero diffusive flux
-        // we can still have advective transport
-        farFieldConcentration_ = getParam<Scalar>("Network.Problem.FarFieldConcentration", 0.0); // mmol/l
-        boundaryMembraneCoefficient_ = getParam<Scalar>("Network.Problem.BoundaryMembraneCoefficient", 0.0); // dimensionless
 
         const auto& gg = this->gridGeometry();
         const auto numElements = gg.gridView().size(0);
@@ -591,10 +546,10 @@ public:
         ResidualVector values(0.0);
         const auto volumeFlux = this->spatialParams().volumeFlux(element, fvGeometry, elemVolVars, scvf);
         const auto& volVars = elemVolVars[scvf.insideScvIdx()];
-        // Ricava l'indice dell'elemento nella griglia
+        // Takes the index from grid element
         //const auto elemIdx = scvf.insideScvIdx();
 
-        // Controlla se la faccia è di bordo
+        // Check if the element face is on the border
         //if (scvf.boundary())
         //{
         //    if (volumeFlux > 0)        // outflow
@@ -672,22 +627,45 @@ public:
         // compute source at every integration point
         const Scalar pO21D = this->couplingManager().lowDimPriVars(source.id())[0];
         const Scalar pO23D = this->couplingManager().bulkPriVars(source.id())[0];
-        //const Scalar pO2RBC1D = this->couplingManager().lowDimPriVars(source.id())[1];
+        const Scalar pO2RBC1D = this->couplingManager().lowDimPriVars(source.id())[1];
 
 
         // get the segment radius (outer radius) --> lumen radius + 1um wall thickness (defined in spatial params)
         const Scalar radius = this->couplingManager().radius(source.id());
-        //const auto volVars = elemVolVars[scv];
-        //const Scalar hd = volVars.hematocrit();
+        const Scalar innerRadius = this->couplingManager().innerRadius(source.id());  // inner radius
+        const Scalar innerDiameter = 2*innerRadius;  // inner diameter
+        const auto volVars = elemVolVars[scv];
+        const Scalar hd = volVars.hematocrit();
+        const Scalar ht = conversionHdHt(hd, innerDiameter);
 
-        // diffusive flux across membrane
-        auto transMembraneFlux = 2*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO21D); //+ 0.9*2*hd*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO2RBC1D);
-        transMembraneFlux *= source.quadratureWeight()*source.integrationElement();
-        //std::cout << "\n  pointsource " << " wallDiffCoeff " << wallDiffCoeff_ << " pO23D - pO21D " << pO23D - pO21D << " source " << transMembraneFlux << " MPI radius" << M_PI << radius << solubilityWall_ << "\n";
-        values[0] = transMembraneFlux;
-        //values[0] = 0;
-        source = values;
-        //source = 0;
+        // calculate MTC based on mayer overton law
+        const auto RBCTissuePermeability = MayerOvertonPermeability(RBCMembraneThickness_, RBCMembranePartCoeff_, RBCMembraneDiffCoeff_, wallThickness_, wallPartCoeff_, wallDiffCoeffActual_);
+
+        if (RBCDiameter_ >= innerDiameter) { // if RBC is deformed, include the direct flux from the RBC
+            // claculate each flux component and assign it to the correct domain (RBC or plasma)
+            auto plasmaTissueFlux = (1-ht)*(1.0-sigma_)*2*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO21D);
+            auto RBCTissueFlux = ht*2*M_PI*radius*RBCTissuePermeability*solubilityWall_*(pO23D - pO2RBC1D);
+
+            plasmaTissueFlux *= source.quadratureWeight()*source.integrationElement();
+            RBCTissueFlux *= source.quadratureWeight()*source.integrationElement();
+
+
+            values[0] = plasmaTissueFlux;
+            values[1] = RBCTissueFlux;
+
+            source = values;
+        } else { // if RBC is not deformed, do the same as before and exclude the direct RBC tissue flux
+			auto plasmaTissueFlux = (1.0-sigma_)*2*M_PI*radius*wallDiffCoeff_*solubilityWall_*(pO23D - pO21D);
+            auto RBCTissueFlux = 0;
+            plasmaTissueFlux *= source.quadratureWeight()*source.integrationElement();
+            RBCTissueFlux *= source.quadratureWeight()*source.integrationElement();
+
+            values[0] = plasmaTissueFlux;
+            values[1] = RBCTissueFlux;
+
+            source = values;
+        }
+
     }
 
     // additional volumetric source term in mol/(s*m^3), i.e. metabolic consumption
@@ -707,7 +685,7 @@ public:
         const auto hillCoeff = volVars.HillExponent();
         const auto P50 = volVars.P50InRBC();
         const auto H = volVars.hematocrit();
-        const auto diam = volVars.capillary_diameter();
+        const auto diam = volVars.capillary_diameter(); // inner diameter
         const auto Surface_To_Volume_factor = 2.0 / (diam / 2.0);
         const auto ClarkRate = ClarkReactionRate(PO2_RBC, S, P50, dissRate_, hillCoeff);
 
@@ -726,51 +704,23 @@ public:
             default: DUNE_THROW(Dune::InvalidStateException, "Invalid Oxygen.TsoukiasKType = " << tsoukiasKType_ << ". Valid values: 1 (constant), 2 (Lucker), 3 (Vadapalli).");
         }
 
-        //############################################
-        //Nuovo tentativo
-        //############################################
-        // When H < hdThreshold, force P_RBC -> P_pl with large K
-        // and switch off Clark (no RBCs, no oxygen binding)
-        //if (H < hdThreshold)
-        //    K_tsoukias = (diam / 2.0) / 2.0; // large value, e.g. 1.0
-
-        //const Scalar ClarkRate_eff = (H < hdThreshold) ? 0.0 : ClarkRate;
 
         const auto TsoukiasRate = TsoukiasReactionRate(K_tsoukias, PO2_RBC, PO2_Plasma, Surface_To_Volume_factor);
 
-        // Sources — same form always
-        source[0] =  TsoukiasRate;
-        source[1] =  OxygenBindingCapacity_ * H * ClarkRate - TsoukiasRate;
-        source[2] = - ClarkRate;
+        if (RBCDiameter_ >= diam) { // if the RBC is compressed, need to scale the RBC-plasma flux based on the RBC areas
+            const Scalar TissueAreaFraction = TissueAreaRatio(RBCVolume_, diam);
 
-        //############################################
-        //Formulazione originale
-        //############################################
-        //const auto TsoukiasRate = TsoukiasReactionRate(K_tsoukias, PO2_RBC, PO2_Plasma, Surface_To_Volume_factor);
+            source[0] = 0.0 + (1 - TissueAreaFraction)*TsoukiasRate; //plasma equation
+            source[1] = OxygenBindingCapacity_*H*ClarkRate - (1 - TissueAreaFraction)*TsoukiasRate; //RBC equation
+            source[2] = -ClarkRate ; //saturation equation
 
-        //source[0] = 0.0 + TsoukiasRate; //plasma equation
-        //source[1] = OxygenBindingCapacity_*H*ClarkRate - TsoukiasRate; //RBC equation
-        //source[2] = 0.0 - ClarkRate;
+        } else { // if the RBC is not compressed, do the same as before (single-flux)
 
-        //############################################
-        //Il metodo qui sotto funziona ma non è bilanciato siccome il termine degenerato
-        // non ha unità consistenti con il resto
-        //############################################
-        //const auto TsoukiasRate = TsoukiasReactionRate(K_tsoukias, PO2_RBC, PO2_Plasma, Surface_To_Volume_factor);
-        //const Scalar alpha = std::min(H / hdThreshold, 1.0); // 0 when Hd=0, 1 when Hd>=threshold
 
-        // standard source
-        //const Scalar s0_full = TsoukiasRate;
-        //const Scalar s1_full = OxygenBindingCapacity_*H*ClarkRate - TsoukiasRate;
-        //const Scalar s2_full = -ClarkRate;
-
-        // source variation
-        //const Scalar s1_deg = (PO2_Plasma - PO2_RBC);
-
-        // blending
-        //source[0] = alpha * s0_full;
-        //source[1] = alpha * s1_full + (1.0 - alpha) * s1_deg;
-        //source[2] = alpha * s2_full;
+            source[0] = 0.0 + TsoukiasRate; //plasma equation
+            source[1] = OxygenBindingCapacity_*H*ClarkRate - TsoukiasRate; //RBC equation
+            source[2] = -ClarkRate ; //saturation equation
+        }
 
         return source;
     }
@@ -785,13 +735,10 @@ public:
         return dissRate*(safeS - (1-safeS)*std::pow(PO2/P50, hillCoeff));
     }
 
-    //!Gould model
-    // compute a first-order reversible reaction describing the flux from RBCs to plasma inside the network
-
-    Scalar GouldReaction(Scalar H, Scalar K_f, Scalar K_eq, Scalar C_RBC, Scalar C_pl) const
+    // Compute permeability coefficient for RBC-tissue flux (using Mayer-Overton law, and membranes in series)
+    Scalar MayerOvertonPermeability(Scalar L_rbc, Scalar Kp_rbc, Scalar D_rbc, Scalar L_wall, Scalar k_wall, Scalar D_wall) const
     {
-        //std::cout << "\n  Gould " << " C_pl " << C_pl << " Kf " << K_f << " C_RBC-K_eq*C_pl " << C_RBC-K_eq*C_pl << " C_RBC " << C_RBC <<"\n";
-        return H*K_f*(C_RBC-K_eq*C_pl);
+        return 1/(L_rbc/(Kp_rbc*D_rbc) + L_wall/(k_wall*D_wall));
     }
 
     //!Tsoukias model
@@ -815,6 +762,22 @@ public:
         return Ht;
     }
 
+    // calculate tissue area ratio (ratio of RBC surface area in contact with surrounding tissue, to that of the entire area)
+    // necessary for calculating the fluxes correctly
+    Scalar TissueAreaRatio(Scalar RBC_volume, Scalar vessel_diam) const
+    {
+        // find the length of the compressed RBC
+        Scalar vessel_radius = 0.5*vessel_diam;
+        Scalar RBC_length = RBC_volume/(M_PI*vessel_radius*vessel_radius);
+
+        // find the different RBC areas
+        Scalar A_plasma = 2*M_PI*vessel_radius*vessel_radius;  // the 'axial' faces exposed to the plasma
+        Scalar A_tissue = M_PI*vessel_diam*RBC_length;
+        Scalar Tissue_Area_Ratio = A_tissue/(A_plasma + A_tissue);
+
+        return Tissue_Area_Ratio;
+    }
+
     // Function that decribes the mass transfer coeffient as a function of H_t
     // extrapolated from data available form Luecker thesis
     Scalar K_Luc(Scalar H,Scalar diam) const
@@ -826,12 +789,6 @@ public:
             Scalar k;   // final k
             Ht = conversionHdHt(H,diam); // the model works with Hd but Luecker presents the data in relation with Ht
 
-            // it is necessary to add a point to the function extrapolated to garantee
-            // that the oxygen exhange is null when Ht = 0
-            //if (Ht == 0){
-            //    k = 1e-4;
-            //}
-            //else
             if (Ht < lH){
 
                 k =  - 394.354 * std::pow(Ht, 5)
@@ -858,7 +815,6 @@ public:
     // extrapolated from data available form Vadapalli et al. 2009
     Scalar K_Vad(Scalar S, Scalar H, Scalar diam) const
         {
-            const Scalar k_min = 1e-4; // set a low threshold of k in order to avoid convergency problems
             Scalar Ht;  // tube hematocrit
             Scalar k;   // final k
             Scalar exponent;
@@ -871,33 +827,109 @@ public:
             k = 0.5 * (k + K_floor + std::sqrt((k - K_floor)*(k - K_floor) + eps*eps));
 
             return k * 1e-8;
-
-            //if (k > k_min){
-            //return k * 1e-08;
-            //}
-            //else{
-            //    return k_min*1e-08;
-            //}
-
-            //if (Ht < hdThreshold){
-            //    return 1e-4 * 1e-08;
-            //}
-            //else if (k > k_min){
-            //    return k * 1e-08;
-            //}
-            //else{
-            //    return k_min * 1e-08;
-            //}
-
-
-            // invece di if/else, usa una smooth max:
-            //k = 0.5 * (k + threshold + std::sqrt((k - threshold)*(k - threshold) + 1e-6));
-            //return k * 1e-8;
-        }
+       }
 
     Scalar bloodPressureScvf(std::size_t scvfIndex) const
     {
         return bloodPressureScvf_[scvfIndex];
+    }
+
+// return thd plasma tissue flux for writing the vtp output
+    template<class IndexType, class SolutionVector, class GridVariables>
+    Scalar PlasmaTissueFlux(IndexType element_index, const SolutionVector& sol, const GridVariables& gridVars)
+    {
+        ResidualVector source(0.0);
+        Scalar final_value(0.0);
+
+        const auto& gridView = this->gridGeometry().gridView();
+        const auto& indexSet = gridView.indexSet();
+
+        // Find element by index
+        for (const auto& element : elements(gridView)) {
+            if (indexSet.index(element) == element_index) {
+                auto fvGeometry = localView(this->gridGeometry());
+                fvGeometry.bindElement(element);
+
+                auto elemVolVars = localView(gridVars.curGridVolVars());
+                elemVolVars.bindElement(element, fvGeometry, sol);
+
+                for (const auto& scv : scvs(fvGeometry))
+                {
+                    auto pointSources = this->scvPointSources(element, fvGeometry, elemVolVars, scv);
+                    pointSources *= scv.volume()*elemVolVars[scv].extrusionFactor();
+                    source += pointSources;
+                }
+
+                break; // done!
+            }
+        }
+        final_value = source[0];
+        return final_value;
+    }
+
+// return the direct flux so that it can be written to the vtp output
+	template<class IndexType, class SolutionVector, class GridVariables>
+    Scalar RBCTissueFlux(IndexType element_index, const SolutionVector& sol, const GridVariables& gridVars)
+    {
+        ResidualVector source(0.0);
+        Scalar final_value(0.0);
+
+        const auto& gridView = this->gridGeometry().gridView();
+        const auto& indexSet = gridView.indexSet();
+
+        // Find element by index
+        for (const auto& element : elements(gridView)) {
+            if (indexSet.index(element) == element_index) {
+                auto fvGeometry = localView(this->gridGeometry());
+                fvGeometry.bindElement(element);
+
+                auto elemVolVars = localView(gridVars.curGridVolVars());
+                elemVolVars.bindElement(element, fvGeometry, sol);
+
+                for (const auto& scv : scvs(fvGeometry))
+                {
+                    auto pointSources = this->scvPointSources(element, fvGeometry, elemVolVars, scv);
+                    pointSources *= scv.volume()*elemVolVars[scv].extrusionFactor();
+                    source += pointSources;
+                }
+
+                break; // done!
+            }
+        }
+        final_value = source[1];  // ONLY DIFFERENCE HERE! (compared to above function) use [1] not [0] to get the correct flux
+        return final_value;
+    }
+
+// return the RBC-plasma flux so that it can be written to the vtp output
+    template<class IndexType, class SolutionVector, class GridVariables>
+    Scalar RBCPlasmaFlux(IndexType element_index, const SolutionVector& sol, const GridVariables& gridVars)
+    {
+        PrimaryVariables source(0.0);
+        Scalar final_value(0.0);
+
+        const auto& gridView = this->gridGeometry().gridView();
+        const auto& indexSet = gridView.indexSet();
+
+        for (const auto& element : elements(gridView)) {
+            if (indexSet.index(element) == element_index) {
+                auto fvGeometry = localView(this->gridGeometry());
+                fvGeometry.bindElement(element);
+
+                auto elemVolVars = localView(gridVars.curGridVolVars());
+                elemVolVars.bindElement(element, fvGeometry, sol);
+
+                for (auto&& scv : scvs(fvGeometry))
+                {
+                    auto sources = this->source(element, fvGeometry, elemVolVars, scv);  // source, not point source like the above functions
+                    sources *= scv.volume()*elemVolVars[scv].extrusionFactor();
+                    source += sources;
+                }
+
+                break;
+            }
+        }
+        final_value = source[0];
+        return final_value;
     }
 
     template<class IndexType, class SolutionVector, class GridVariables>
@@ -929,39 +961,6 @@ public:
             }
         }
         final_value = source[0];
-        return final_value;
-    }
-
-    template<class IndexType, class SolutionVector, class GridVariables>
-    Scalar RBCPlasmaFlux(IndexType element_index, const SolutionVector& sol, const GridVariables& gridVars)
-    {
-        PrimaryVariables source(0.0);
-        Scalar final_value(0.0);
-
-        const auto& gridView = this->gridGeometry().gridView();
-        const auto& indexSet = gridView.indexSet();
-
-        for (const auto& element : elements(gridView)) {
-            if (indexSet.index(element) == element_index) {
-                auto fvGeometry = localView(this->gridGeometry());
-                fvGeometry.bindElement(element);
-
-                auto elemVolVars = localView(gridVars.curGridVolVars());
-                elemVolVars.bindElement(element, fvGeometry, sol);
-
-                for (auto&& scv : scvs(fvGeometry))
-                {
-                    auto sources = this->source(element, fvGeometry, elemVolVars, scv);
-                    sources *= scv.volume()*elemVolVars[scv].extrusionFactor();
-                    source += sources;
-                }
-
-                break;
-            }
-        }
-        final_value = source[0];  // ONLY DIFFERENCE HERE! since [0] refers to the plasma,
-        // and for plasma the only source is the flux coming from the RBC
-        // (since the flux leaving to the tissue is a point source)
         return final_value;
     }
 
@@ -1068,18 +1067,14 @@ public:
             double totalBoundaryFlux_out = 0.0;
             double totalBloodFlow_in = 0.0;
             double totalBloodFlow_out = 0.0;
-            double totalBloodFlow_hd_in = 0.0;
-            double totalBloodFlow_hd_out = 0.0;
             double totalBoundaryFlux_in_pl_rbc = 0.0;
             double totalBoundaryFlux_out_pl_rbc = 0.0;
             double totalBoundaryFlux_in_s = 0.0;
             double totalBoundaryFlux_out_s = 0.0;
             double Flow_Difference = 0.0;
             double BloodFlow_Difference = 0.0;
-            double BloodFlow_Difference_hd = 0.0;
             double Oxygen_Consumed = 0.0;
             double Relative_Error = 0.0;
-            double Relative_Error_bis = 0.0;
             PrimaryVariables source(0.0);
 
             for (const auto& element : elements(this->gridGeometry().gridView()))
@@ -1133,8 +1128,7 @@ public:
                         totalBoundaryFlux_out += flow * (plasma + rbc + S);
                         totalBoundaryFlux_out_pl_rbc += flow * (plasma + rbc);
                         totalBoundaryFlux_out_s += flow * S;
-                        totalBloodFlow_hd_out += flow * volVars.hematocrit();
-                        totalBloodFlow_out += flow;
+                        totalBloodFlow_out += flow * volVars.hematocrit();
                     }
                     else
                     {
@@ -1160,17 +1154,14 @@ public:
                         totalBoundaryFlux_in += -flow * (plasma + rbc + S);
                         totalBoundaryFlux_in_pl_rbc += -flow * (plasma + rbc);
                         totalBoundaryFlux_in_s += -flow * S;
-                        totalBloodFlow_hd_in += -flow * volVars.hematocrit();
-                        totalBloodFlow_in += -flow;
+                        totalBloodFlow_in += -flow * volVars.hematocrit();
                     }
                 }
             }
             Flow_Difference = totalBoundaryFlux_in-totalBoundaryFlux_out;
-            BloodFlow_Difference_hd = abs(totalBloodFlow_hd_in-totalBloodFlow_hd_out);
-            BloodFlow_Difference = abs(totalBloodFlow_in-totalBloodFlow_out);
-            Oxygen_Consumed = - source[0];
-            Relative_Error = abs(Flow_Difference)/Oxygen_Consumed;
-            Relative_Error_bis = abs(Flow_Difference-Oxygen_Consumed)/Oxygen_Consumed;
+            BloodFlow_Difference = totalBloodFlow_in-totalBloodFlow_out;
+            Oxygen_Consumed = - source[0] - source[1];
+            Relative_Error = abs(Flow_Difference-Oxygen_Consumed)/Oxygen_Consumed;
             std::cout << "-- Total boundary oxygen flux out: " << std::scientific << totalBoundaryFlux_out << "\n";
             std::cout << "-- Total boundary oxygen flux in: " << std::scientific << totalBoundaryFlux_in << "\n";
             std::cout << "-- Total boundary oxygen flux out_pl_prbc: " << std::scientific << totalBoundaryFlux_out_pl_rbc << "\n";
@@ -1178,11 +1169,8 @@ public:
             std::cout << "-- Total boundary oxygen flux out_S: " << std::scientific << totalBoundaryFlux_out_s << "\n";
             std::cout << "-- Total boundary oxygen flux in_S: " << std::scientific << totalBoundaryFlux_in_s << "\n";
             std::cout << "-- Flow Difference: " << std::scientific << Flow_Difference << "\n";
-            std::cout << "-- Blood Flow (hd) Relative Error: " << std::scientific << BloodFlow_Difference_hd/totalBloodFlow_hd_out << "\n";
             std::cout << "-- Blood Flow Relative Error: " << std::scientific << BloodFlow_Difference/totalBloodFlow_out << "\n";
-            std::cout << "-- Relative Error (Flow Difference/consumed oxygen): " << std::scientific << Relative_Error << "\n";
-            std::cout << "-- Relative Error ((Flow Difference-consumed oxygen)/consumed oxygen): " << std::scientific << Relative_Error_bis << "\n";
-            std::cout << "-- Relative Error ((Flow Difference-consumed oxygen)/totalBoundaryFlux_in): " << std::scientific << abs(Flow_Difference-Oxygen_Consumed)/totalBoundaryFlux_in << "\n";
+            std::cout << "-- Relative Error: " << std::scientific << Relative_Error << "\n";
 
         }
 
@@ -1226,10 +1214,11 @@ private:
     // parameters
     int tsoukiasKType_;
     std::vector<Scalar> bloodPressureScvf_, boundaryFlags_;
-    Scalar K_floor, eps, initialNetworkConcentration_, hdThreshold, wallDiffCoeff_, solubilityWall_, wallThickness_, dissRate_, OxygenBindingCapacity_, OxygenMolarVolume_, Beta_, K_f, K_cell;
-    Scalar farFieldConcentration_, InitialPlasmaPO2_, InitialRBCPO2_, InitialSaturationHb_, inflowPlasmaPO2_, inflowRBCPO2_, inflowSatDA_, inflowSatAV_, inflowRBCPO2DA_, inflowRBCPO2AV_;
-    Scalar boundaryMembraneCoefficient_, inflowSaturationHb_, Surface_To_Volume_factor, OxygenSolubilityPlasma_, OxygenSolubilityRBC_;
+    Scalar K_floor, eps, initialNetworkConcentration_, wallDiffCoeff_, solubilityWall_, sigma_, wallThickness_, dissRate_, OxygenBindingCapacity_, OxygenMolarVolume_, K_f, K_cell;
+    Scalar InitialPlasmaPO2_, InitialRBCPO2_, InitialSaturationHb_, inflowPlasmaPO2_, inflowRBCPO2_, inflowSatDA_, inflowSatAV_, inflowRBCPO2DA_, inflowRBCPO2AV_;
+    Scalar inflowSaturationHb_, Surface_To_Volume_factor, OxygenSolubilityPlasma_, OxygenSolubilityRBC_;
     Scalar P50InRBC_, HillExponent_;
+    Scalar wallDiffCoeffActual_, wallPartCoeff_, RBCMembraneThickness_, RBCMembraneDiffCoeff_, RBCMembranePartCoeff_, RBCDiameter_, RBCVolume_;
 
     std::shared_ptr<CouplingManager> couplingManager_;
 
